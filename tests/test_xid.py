@@ -1,4 +1,5 @@
 import hashlib
+import importlib
 import json
 import os
 import random
@@ -164,6 +165,11 @@ class TestXID(unittest.TestCase):
         with self.assertRaises(ErrInvalidID):
             pyxid._decode(bad)
 
+    def test_decode_accepts_bytes(self) -> None:
+        identifier = new()
+        encoded = identifier.encode()
+        self.assertEqual(pyxid._decode(encoded), identifier.bytes())
+
     def test_id_constructor_and_comparisons(self) -> None:
         base = new()
         duplicate = ID(base)
@@ -181,6 +187,28 @@ class TestXID(unittest.TestCase):
         with self.assertRaises(TypeError):
             base.compare(object())  # type: ignore[arg-type]
         self.assertIs(ID.__eq__(base, 123), NotImplemented)
+
+    def test_id_from_bytes_invalid_length(self) -> None:
+        with self.assertRaises(ErrInvalidID):
+            ID.from_bytes(b"\x00")
+
+    def test_id_repr_and_hash(self) -> None:
+        identifier = new()
+        representation = repr(identifier)
+        self.assertIn(str(identifier), representation)
+        self.assertIsInstance(hash(identifier), int)
+
+    def test_id_equality_notimplemented_on_bad_bytes(self) -> None:
+        identifier = new()
+        self.assertIs(ID.__eq__(identifier, b"\x00"), NotImplemented)
+
+    def test_id_lt_notimplemented_for_invalid_type(self) -> None:
+        identifier = new()
+        self.assertIs(ID.__lt__(identifier, object()), NotImplemented)  # type: ignore[arg-type]
+
+    def test_id_is_zero_alias(self) -> None:
+        self.assertTrue(NilID().is_zero())
+        self.assertFalse(new().is_zero())
 
     def test_json_helpers(self) -> None:
         identifier = new()
@@ -395,6 +423,17 @@ class TestXID(unittest.TestCase):
             "pyxid._read_platform_machine_id", return_value=None
         ), mock.patch("pyxid.os.urandom", return_value=b"\x01\x02\x03"):
             self.assertEqual(pyxid._read_machine_id(), b"\x01\x02\x03")
+
+    def test_cpuset_pid_hashing(self) -> None:
+        with mock.patch("pathlib.Path.read_bytes", return_value=b"/sandbox\n"), mock.patch(
+            "os.getpid", return_value=1234
+        ):
+            module = importlib.reload(pyxid)
+        try:
+            expected = 1234 ^ module.binascii.crc32(b"/sandbox\n")
+            self.assertEqual(module._PID, expected)
+        finally:
+            importlib.reload(pyxid)
 
 
 
