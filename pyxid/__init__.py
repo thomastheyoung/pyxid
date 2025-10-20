@@ -393,7 +393,22 @@ class ID:
 
     @classmethod
     def from_string(cls, value: Union[str, bytes]) -> "ID":
-        """Parse an identifier from its canonical 20-character string."""
+        """Parse an identifier from its canonical 20-character string.
+
+        Args:
+            value: Base32-encoded string (lowercase ``0-9a-v``) or ASCII bytes.
+
+        Returns:
+            Parsed :class:`ID` instance.
+
+        Raises:
+            ErrInvalidID: If ``value`` is not a 20-character canonical xid string.
+
+        Example:
+            >>> identifier = pyxid.from_string("9m4e2mr0ui3e8a215n4g")
+            >>> identifier.time()
+            datetime.datetime(2011, 3, 21, 20, 43, 39, tzinfo=datetime.timezone.utc)
+        """
         return cls(_decode(value))
 
     @classmethod
@@ -604,7 +619,12 @@ def new_with_time(value: Union[int, float, datetime]) -> ID:
 
 
 def from_string(value: Union[str, bytes]) -> ID:
-    """Parse an :class:`ID` from its canonical 20-character string."""
+    """Parse an :class:`ID` from its canonical 20-character string.
+
+    Example:
+        >>> pyxid.from_string("9m4e2mr0ui3e8a215n4g")
+        ID('9m4e2mr0ui3e8a215n4g')
+    """
     raw = _decode(value)
     return ID(raw)
 
