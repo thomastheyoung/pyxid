@@ -255,6 +255,25 @@ class TestXID(unittest.TestCase):
         self.assertIs(ID.__ge__(identifier, object()), NotImplemented)  # type: ignore[arg-type]
         self.assertIs(ID.__ne__(identifier, object()), NotImplemented)  # type: ignore[arg-type]
 
+    def test_id_comparison_with_bytes_protocol(self) -> None:
+        identifier = new()
+
+        class Adapter:
+            def __init__(self, payload: bytes) -> None:
+                self.payload = payload
+
+            def __bytes__(self) -> bytes:
+                return self.payload
+
+        same = Adapter(identifier.bytes())
+        other = Adapter(new().bytes())
+        self.assertTrue(identifier == same)
+        self.assertFalse(identifier == other)
+        self.assertTrue(identifier < Adapter(bytes([0xFF]) * RAW_LEN))
+        bad = Adapter(b"short")
+        with self.assertRaises(ValueError):
+            identifier.compare(bad)
+
     def test_id_is_zero_alias(self) -> None:
         self.assertTrue(NilID().is_zero())
         self.assertFalse(new().is_zero())

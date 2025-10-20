@@ -19,7 +19,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Iterable, MutableSequence, Optional, Union
+from typing import Callable, Iterable, MutableSequence, Optional, Protocol, Union
 
 try:
     import socket
@@ -447,7 +447,7 @@ class ID:
     def __hash__(self) -> int:
         return hash(self._bytes)
 
-    def _compare_bytes(self, other: Union["ID", bytes, bytearray, memoryview]) -> bytes:
+    def _compare_bytes(self, other: ComparableID) -> bytes:
         """Normalise comparison operands to raw bytes, validating length."""
         if isinstance(other, ID):
             return other._bytes
@@ -456,35 +456,40 @@ class ID:
             if len(other_bytes) != RAW_LEN:
                 raise ValueError("comparison argument must be 12 bytes")
             return other_bytes
+        if hasattr(other, "__bytes__"):
+            other_bytes = bytes(other)
+            if len(other_bytes) != RAW_LEN:
+                raise ValueError("comparison argument must be 12 bytes")
+            return other_bytes
         raise TypeError("comparison requires ID or 12-byte sequence")
 
     def __eq__(self, other: object) -> bool:
-        if not isinstance(other, (ID, bytes, bytearray, memoryview)):
+        if not isinstance(other, (ID, bytes, bytearray, memoryview)) and not hasattr(other, "__bytes__"):
             return NotImplemented
         try:
-            return self._bytes == self._compare_bytes(other)
+            return self._bytes == self._compare_bytes(other)  # type: ignore[arg-type]
         except (TypeError, ValueError):
             return NotImplemented
 
     def __lt__(self, other: object) -> bool:
-        if not isinstance(other, (ID, bytes, bytearray, memoryview)):
+        if not isinstance(other, (ID, bytes, bytearray, memoryview)) and not hasattr(other, "__bytes__"):
             return NotImplemented
-        return self.compare(other) < 0
+        return self.compare(other) < 0  # type: ignore[arg-type]
 
     def __le__(self, other: object) -> bool:
-        if not isinstance(other, (ID, bytes, bytearray, memoryview)):
+        if not isinstance(other, (ID, bytes, bytearray, memoryview)) and not hasattr(other, "__bytes__"):
             return NotImplemented
-        return self.compare(other) <= 0
+        return self.compare(other) <= 0  # type: ignore[arg-type]
 
     def __gt__(self, other: object) -> bool:
-        if not isinstance(other, (ID, bytes, bytearray, memoryview)):
+        if not isinstance(other, (ID, bytes, bytearray, memoryview)) and not hasattr(other, "__bytes__"):
             return NotImplemented
-        return self.compare(other) > 0
+        return self.compare(other) > 0  # type: ignore[arg-type]
 
     def __ge__(self, other: object) -> bool:
-        if not isinstance(other, (ID, bytes, bytearray, memoryview)):
+        if not isinstance(other, (ID, bytes, bytearray, memoryview)) and not hasattr(other, "__bytes__"):
             return NotImplemented
-        return self.compare(other) >= 0
+        return self.compare(other) >= 0  # type: ignore[arg-type]
 
     def __ne__(self, other: object) -> bool:
         eq_result = self.__eq__(other)
@@ -492,7 +497,7 @@ class ID:
             return NotImplemented
         return not eq_result
 
-    def compare(self, other: Union["ID", bytes, bytearray, memoryview]) -> int:
+    def compare(self, other: ComparableID) -> int:
         """Three-way comparison returning ``-1``, ``0`` or ``1``."""
         other_bytes = self._compare_bytes(other)
         if self._bytes == other_bytes:
@@ -720,3 +725,10 @@ else:
 
         def __init__(self, *args, **kwargs):
             raise ImportError("SQLAlchemy must be installed to use SQLAlchemyXID")
+class _SupportsBytes(Protocol):
+    def __bytes__(self) -> bytes:
+        ...
+
+
+BytesLike = Union[bytes, bytearray, memoryview]
+ComparableID = Union["ID", _SupportsBytes, BytesLike]
