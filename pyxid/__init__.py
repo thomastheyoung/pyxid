@@ -350,6 +350,39 @@ class ID:
             self._str_cache = _encode(self._bytes).decode("ascii")
         return self._str_cache
 
+    def __format__(self, format_spec: str) -> str:
+        text = str(self)
+        if not format_spec:
+            return text
+
+        prefix = ""
+        for char in format_spec:
+            if char.isalpha():
+                prefix += char
+            else:
+                break
+        rest = format_spec[len(prefix) :]
+        lower_prefix = prefix.lower()
+
+        if lower_prefix in {"", "s"}:
+            return text if not rest else format(text, rest)
+
+        if lower_prefix in {"upper", "u"}:
+            formatted = text.upper()
+            return formatted if not rest else format(formatted, rest)
+
+        if lower_prefix in {"lower", "l"}:
+            formatted = text.lower()
+            return formatted if not rest else format(formatted, rest)
+
+        if lower_prefix == "raw":
+            hex_value = self._bytes.hex()
+            if prefix.isupper():
+                hex_value = hex_value.upper()
+            return hex_value if not rest else format(hex_value, rest)
+
+        return format(text, format_spec)
+
     def __bytes__(self) -> bytes:
         return self._bytes
 

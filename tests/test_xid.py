@@ -231,6 +231,22 @@ class TestXID(unittest.TestCase):
         self.assertTrue(NilID().is_zero())
         self.assertFalse(new().is_zero())
 
+    def test_id_format_helpers(self) -> None:
+        identifier = new()
+        string_form = str(identifier)
+        self.assertEqual(format(identifier, ""), string_form)
+        self.assertEqual(format(identifier, ">24"), format(string_form, ">24"))
+        self.assertEqual(format(identifier, "upper"), string_form.upper())
+        self.assertEqual(format(identifier, "upper>24"), format(string_form.upper(), ">24"))
+        self.assertEqual(format(identifier, "lower"), string_form.lower())
+        self.assertEqual(format(identifier, "u>24"), format(string_form.upper(), ">24"))
+        self.assertEqual(format(identifier, "raw"), identifier.bytes().hex())
+        self.assertEqual(format(identifier, "RAW"), identifier.bytes().hex().upper())
+        self.assertEqual(format(identifier, "raw^24"), format(identifier.bytes().hex(), "^24"))
+        self.assertEqual(format(identifier, "s^24"), format(string_form, "^24"))
+        with self.assertRaises(ValueError):
+            format(identifier, "unknown")
+
     def test_json_helpers(self) -> None:
         identifier = new()
         self.assertEqual(identifier.__json__(), str(identifier))
