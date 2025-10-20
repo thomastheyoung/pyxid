@@ -274,6 +274,11 @@ class TestXID(unittest.TestCase):
         self.assertEqual(format(identifier, "s^24"), format(string_form, "^24"))
         with self.assertRaises(ValueError):
             format(identifier, "unknown")
+        # Explicit width helpers
+        self.assertEqual(identifier.pid(), int.from_bytes(identifier.pid_bytes(), "big"))
+        self.assertEqual(identifier.counter(), int.from_bytes(identifier.counter_bytes(), "big"))
+        self.assertEqual(len(identifier.pid_bytes()), 2)
+        self.assertEqual(len(identifier.counter_bytes()), 3)
 
     def test_sql_value_helpers(self) -> None:
         identifier = new()

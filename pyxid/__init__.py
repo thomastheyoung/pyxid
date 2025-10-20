@@ -485,10 +485,24 @@ class ID:
         return self._bytes[4:7]
 
     def pid(self) -> int:
+        """Process identifier as a 16-bit integer."""
+
         return (self._bytes[7] << 8) | self._bytes[8]
 
+    def pid_bytes(self) -> bytes:
+        """Process identifier as exactly two bytes."""
+
+        return self._bytes[7:9]
+
     def counter(self) -> int:
+        """Monotonic counter value as a 24-bit integer."""
+
         return (self._bytes[9] << 16) | (self._bytes[10] << 8) | self._bytes[11]
+
+    def counter_bytes(self) -> bytes:
+        """Counter value as exactly three bytes."""
+
+        return self._bytes[9:12]
 
     def is_nil(self) -> bool:
         return self._bytes == _NIL_BYTES
