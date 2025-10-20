@@ -1,3 +1,4 @@
+import json
 import os
 import random
 import string
@@ -116,6 +117,16 @@ class TestXID(unittest.TestCase):
         identifier = from_string("9m4e2mr0ui3e8a215n4g")
         self.assertEqual(identifier.to_json_value(), "9m4e2mr0ui3e8a215n4g")
         self.assertIsNone(NilID().to_json_value())
+
+    def test_json_default_helper(self) -> None:
+        identifier = new()
+        payload = {"id": identifier, "nil": NilID()}
+        rendered = json.dumps(payload, default=pyxid.json_default)
+        decoded = json.loads(rendered)
+        self.assertEqual(decoded["id"], str(identifier))
+        self.assertIsNone(decoded["nil"])
+        with self.assertRaises(TypeError):
+            pyxid.json_default(object())
 
     def test_from_bytes(self) -> None:
         raw = bytes([0x4D, 0x88, 0xE1, 0x5B, 0x60, 0xF4, 0x86, 0xE4, 0x28, 0x41, 0x2D, 0xC9])

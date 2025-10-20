@@ -11,7 +11,7 @@ from __future__ import annotations
 import binascii
 import hashlib
 import os
-import random
+import shutil
 import subprocess
 import sys
 import threading
@@ -32,6 +32,7 @@ __all__ = [
     "new_with_time",
     "sort_ids",
     "sort",
+    "json_default",
 ]
 
 ENCODING = b"0123456789abcdefghijklmnopqrstuv"
@@ -83,10 +84,7 @@ def _read_platform_machine_id() -> Optional[str]:
                 if data:
                     return data
         elif platform == "darwin":
-            ioreg = subprocess.run(
-                ["which", "ioreg"], check=False, capture_output=True, text=True
-            )
-            binary = ioreg.stdout.strip()
+            binary = shutil.which("ioreg")
             if not binary:
                 return None
             result = subprocess.run(
@@ -182,7 +180,7 @@ if cpuset and cpuset.strip() not in {b"", b"/"}:
     _PID ^= binascii.crc32(cpuset)
 
 _COUNTER_LOCK = threading.Lock()
-_COUNTER = random.randint(0, 0xFFFFFF)
+_COUNTER = int.from_bytes(os.urandom(3), "big")
 
 
 def _next_counter() -> int:
@@ -425,6 +423,9 @@ class ID:
     def to_json_value(self) -> Optional[str]:
         return None if self.is_nil() else str(self)
 
+    def __json__(self) -> Optional[str]:
+        return self.to_json_value()
+
     @classmethod
     def from_json_value(cls, value: Optional[str]) -> "ID":
         if value is None:
@@ -463,3 +464,9 @@ def sort_ids(ids: MutableSequence[ID]) -> None:
 
 
 sort = sort_ids
+
+
+def json_default(obj: object) -> Optional[str]:
+    if isinstance(obj, ID):
+        return obj.to_json_value()
+    raise TypeError(f"Object of type {obj.__class__.__name__} is not JSON serializable")
