@@ -1,3 +1,4 @@
 xid/
 __pycache__/
 *.pyc
+.claude/
