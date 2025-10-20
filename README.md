@@ -75,15 +75,15 @@ with concurrent.futures.ProcessPoolExecutor() as pool:
 
 ## Feature Comparison
 
-| Capability                                 | Go `rs/xid` | `pyxid` |
-|--------------------------------------------|-------------|---------|
-| 12-byte, k-sortable identifiers            | ✅           | ✅       |
-| Custom counter seeded with PID / cpuset    | ✅           | ✅       |
-| Environment → platform → hostname fallback | ✅           | ✅       |
-| JSON marshal/unmarshal helpers             | ✅ (`MarshalJSON`) | ✅ (`IDJSONEncoder`, `id_object_hook`, `json_default`) |
+| Capability                                 | Go `rs/xid`          | `pyxid`                                                                   |
+| ------------------------------------------ | -------------------- | ------------------------------------------------------------------------- |
+| 12-byte, k-sortable identifiers            | ✅                   | ✅                                                                        |
+| Custom counter seeded with PID / cpuset    | ✅                   | ✅                                                                        |
+| Environment → platform → hostname fallback | ✅                   | ✅                                                                        |
+| JSON marshal/unmarshal helpers             | ✅ (`MarshalJSON`)   | ✅ (`IDJSONEncoder`, `id_object_hook`, `json_default`)                    |
 | SQL database integration                   | ✅ (`Value`, `Scan`) | ✅ (`to_sql_value`, `from_sql_value`, `register_sqlite`, `SQLAlchemyXID`) |
-| Formatting helpers                         | ✅ (`String`) | ✅ (`__str__`, `__format__`, raw/upper/lower specifiers) |
-| PID / counter fixed-width accessors        | ✅           | ✅ (`pid_bytes`, `counter_bytes`) |
+| Formatting helpers                         | ✅ (`String`)        | ✅ (`__str__`, `__format__`, raw/upper/lower specifiers)                  |
+| PID / counter fixed-width accessors        | ✅                   | ✅ (`pid_bytes`, `counter_bytes`)                                         |
 
 ## Performance Tuning Tips
 
@@ -97,7 +97,7 @@ with concurrent.futures.ProcessPoolExecutor() as pool:
 Simple benchmark on Apple M1 / Python 3.12.4:
 
 ```
-generated 500000 IDs in 0.538s -> 930154 ids/sec
+generated 500000 IDs in 0.538s -> 930,154 ids/sec
 ```
 
 Script:
