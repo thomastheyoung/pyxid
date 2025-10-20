@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pyxid"
+version = "0.1.0"
+description = "Python port of the rs/xid globally unique ID generator"
+readme = "README.md"
+requires-python = ">=3.8"
+license = {text = "MIT"}
+authors = [{name = "pyxid contributors"}]
+keywords = ["xid", "identifier", "uuid", "unique id"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "License :: OSI Approved :: MIT License",
+    "Intended Audience :: Developers",
+    "Topic :: Database",
+    "Topic :: Software Development :: Libraries",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest", "pytest-cov"]
+sqlalchemy = ["SQLAlchemy>=1.4"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["pyxid*"]
