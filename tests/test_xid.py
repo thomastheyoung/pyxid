@@ -425,15 +425,30 @@ class TestXID(unittest.TestCase):
             self.assertEqual(pyxid._read_machine_id(), b"\x01\x02\x03")
 
     def test_cpuset_pid_hashing(self) -> None:
+        def refresh_exports() -> None:
+            global ENCODED_LEN, ErrInvalidID, ID, NilID, RAW_LEN, from_bytes, from_string, new, new_with_time, sort_ids
+            ENCODED_LEN = pyxid.ENCODED_LEN
+            ErrInvalidID = pyxid.ErrInvalidID
+            ID = pyxid.ID
+            NilID = pyxid.NilID
+            RAW_LEN = pyxid.RAW_LEN
+            from_bytes = pyxid.from_bytes
+            from_string = pyxid.from_string
+            new = pyxid.new
+            new_with_time = pyxid.new_with_time
+            sort_ids = pyxid.sort_ids
+
         with mock.patch("pathlib.Path.read_bytes", return_value=b"/sandbox\n"), mock.patch(
             "os.getpid", return_value=1234
         ):
             module = importlib.reload(pyxid)
+            refresh_exports()
         try:
             expected = 1234 ^ module.binascii.crc32(b"/sandbox\n")
             self.assertEqual(module._PID, expected)
         finally:
-            importlib.reload(pyxid)
+            module = importlib.reload(pyxid)
+            refresh_exports()
 
 
 
