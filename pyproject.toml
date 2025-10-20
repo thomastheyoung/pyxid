@@ -36,7 +36,7 @@ Issues = "https://github.com/your-org/pyxid/issues"
 Documentation = "https://github.com/your-org/pyxid#readme"
 
 [project.optional-dependencies]
-dev = ["pytest", "pytest-cov"]
+dev = ["pytest", "pytest-cov", "hypothesis"]
 sqlalchemy = ["SQLAlchemy>=1.4"]
 
 [tool.setuptools.packages.find]

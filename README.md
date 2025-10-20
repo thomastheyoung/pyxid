@@ -113,6 +113,18 @@ print(f"{500_000/elapsed:.0f} ids/sec")
 
 Compared to the Go implementation (`go test -bench=.` typically yields ~3-5M ids/sec on similar hardware), `pyxid` is slower—as expected for Python—but still well suited for most application workloads that need collision-free, sortable identifiers.
 
+### Benchmark Scripts
+
+The `benchmarks/` directory contains quick probes you can run locally:
+
+```bash
+python benchmarks/throughput.py --iterations 200000
+python benchmarks/concurrency.py --workers 4 --per-worker 50000
+python benchmarks/memory.py --count 100000
+```
+
+Use these as starting points for your own profiling; results vary by hardware and workload.
+
 ## Migrating from Other ID Systems
 
 - **UUIDv4**: Replace `uuid.uuid4().hex` with `str(pyxid.new())`. Expect 20-character sortable strings instead of 32-character hex.

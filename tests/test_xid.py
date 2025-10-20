@@ -11,6 +11,22 @@ from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
+try:
+    from hypothesis import given, strategies as st
+    HAS_HYPOTHESIS = True
+except ImportError:  # pragma: no cover - optional dependency
+    HAS_HYPOTHESIS = False
+    def given(*args, **kwargs):  # type: ignore
+        def decorator(fn):
+            return fn
+        return decorator
+
+    class _StubStrategies:
+        def binary(self, *args, **kwargs):  # type: ignore
+            return object()
+
+    st = _StubStrategies()  # type: ignore
+
 
 def _refresh_exports(module: Any) -> None:
     global ENCODED_LEN, ErrInvalidID, ID, IDJSONEncoder, HAS_SQLALCHEMY, NilID
@@ -199,6 +215,15 @@ class TestXID(unittest.TestCase):
         identifier = new()
         encoded = identifier.encode()
         self.assertEqual(pyxid._decode(encoded), identifier.bytes())
+
+    @unittest.skipUnless(HAS_HYPOTHESIS, "Hypothesis not installed")
+    @given(st.binary(min_size=12, max_size=12))
+    def test_binary_roundtrip_hypothesis(self, raw: bytes) -> None:
+        identifier = ID(raw)
+        encoded = str(identifier)
+        decoded = from_string(encoded)
+        self.assertEqual(decoded, identifier)
+        self.assertEqual(decoded.bytes(), raw)
 
     def test_id_constructor_and_comparisons(self) -> None:
         base = new()
