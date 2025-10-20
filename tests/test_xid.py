@@ -15,10 +15,12 @@ from pyxid import (
     ENCODED_LEN,
     ErrInvalidID,
     ID,
+    IDJSONEncoder,
     NilID,
     RAW_LEN,
     from_bytes,
     from_string,
+    id_object_hook,
     new,
     new_with_time,
     sort_ids,
@@ -236,6 +238,53 @@ class TestXID(unittest.TestCase):
         self.assertEqual(restored, identifier)
         self.assertIsInstance(restored, ID)
         self.assertEqual(ID.from_json_value(None), NilID())
+
+    def test_json_encoder_integration(self) -> None:
+        identifier = new()
+        payload = {"id": identifier, "nil": NilID(), "other": "value"}
+        rendered = json.dumps(payload, cls=IDJSONEncoder)
+        decoded = json.loads(rendered)
+        self.assertEqual(decoded["id"], str(identifier))
+        self.assertIsNone(decoded["nil"])
+        self.assertEqual(decoded["other"], "value")
+
+    def test_json_encoder_fallback(self) -> None:
+        class Custom:
+            pass
+
+        with self.assertRaises(TypeError):
+            json.dumps(Custom(), cls=IDJSONEncoder)
+
+    def test_id_object_hook_default_keys(self) -> None:
+        identifier = new()
+        payload = {"id": identifier, "nested": {"ID": identifier}}
+        rendered = json.dumps(payload, cls=IDJSONEncoder)
+        result = json.loads(rendered, object_hook=id_object_hook())
+        self.assertIsInstance(result["id"], ID)
+        self.assertEqual(result["id"], identifier)
+        self.assertIsInstance(result["nested"]["ID"], ID)
+        self.assertEqual(result["nested"]["ID"], identifier)
+
+    def test_id_object_hook_with_custom_keys(self) -> None:
+        identifier = new()
+        payload = {"custom": identifier, "id": str(identifier)}
+        rendered = json.dumps(payload, cls=IDJSONEncoder)
+        result = json.loads(rendered, object_hook=id_object_hook({"custom"}))
+        self.assertEqual(result["custom"], identifier)
+        self.assertIsInstance(result["id"], str)
+
+    def test_id_object_hook_handles_nil(self) -> None:
+        payload = {"id": NilID(), "other": "noop"}
+        rendered = json.dumps(payload, cls=IDJSONEncoder)
+        result = json.loads(rendered, object_hook=id_object_hook())
+        self.assertTrue(result["id"].is_nil())
+        self.assertEqual(result["other"], "noop")
+
+    def test_id_object_hook_ignores_invalid(self) -> None:
+        payload = {"id": "not-an-id"}
+        rendered = json.dumps(payload)
+        result = json.loads(rendered, object_hook=id_object_hook())
+        self.assertEqual(result["id"], "not-an-id")
 
     def test_from_bytes(self) -> None:
         raw = bytes([0x4D, 0x88, 0xE1, 0x5B, 0x60, 0xF4, 0x86, 0xE4, 0x28, 0x41, 0x2D, 0xC9])

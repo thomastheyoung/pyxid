@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import binascii
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -18,7 +19,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import MutableSequence, Optional, Union
+from typing import Callable, Iterable, MutableSequence, Optional, Union
 
 __all__ = [
     "ENCODED_LEN",
@@ -33,6 +34,8 @@ __all__ = [
     "sort_ids",
     "sort",
     "json_default",
+    "IDJSONEncoder",
+    "id_object_hook",
 ]
 
 ENCODING = b"0123456789abcdefghijklmnopqrstuv"
@@ -491,3 +494,41 @@ def json_default(obj: object) -> Optional[str]:
     if isinstance(obj, ID):
         return obj.to_json_value()
     raise TypeError(f"Object of type {obj.__class__.__name__} is not JSON serializable")
+
+
+class IDJSONEncoder(json.JSONEncoder):
+    """JSON encoder that knows how to serialize ID objects."""
+
+    def default(self, obj: object) -> object:  # type: ignore[override]
+        if isinstance(obj, ID):
+            return obj.to_json_value()
+        return super().default(obj)
+
+
+def id_object_hook(keys: Optional[Iterable[str]] = None) -> Callable[[dict], dict]:
+    """Return an object_hook converting specified keys into ID instances.
+
+    Args:
+        keys: Iterable of dictionary keys that should be converted. When None,
+            keys named "id" or "ID" are converted.
+    """
+
+    convert_keys: Optional[set] = set(keys) if keys is not None else None
+
+    def hook(obj: dict) -> dict:
+        target_keys = convert_keys or {"id", "ID"}
+        for key in list(obj.keys()):
+            if key not in target_keys:
+                continue
+            value = obj[key]
+            if value is None:
+                obj[key] = NilID()
+                continue
+            if isinstance(value, str):
+                try:
+                    obj[key] = ID.from_string(value)
+                except ErrInvalidID:
+                    continue
+        return obj
+
+    return hook
