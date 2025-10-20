@@ -208,7 +208,7 @@ _COUNTER = int.from_bytes(os.urandom(3), "big")
 def _next_counter() -> int:
     global _COUNTER
     with _COUNTER_LOCK:
-        _COUNTER = (_COUNTER + 1) & 0xFFFFFFFF
+        _COUNTER += 1
         return _COUNTER & 0xFFFFFF
 
 
