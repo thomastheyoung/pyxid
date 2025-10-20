@@ -206,6 +206,25 @@ class TestXID(unittest.TestCase):
         identifier = new()
         self.assertIs(ID.__lt__(identifier, object()), NotImplemented)  # type: ignore[arg-type]
 
+    def test_id_full_comparisons(self) -> None:
+        ids = [new_with_time(1), new_with_time(2), new_with_time(3)]
+        a, b, c = ids
+        self.assertTrue(a < b)
+        self.assertTrue(b > a)
+        self.assertTrue(b >= a)
+        self.assertTrue(b <= c)
+        self.assertTrue(a != b)
+        self.assertFalse(a != a)
+        self.assertTrue(b >= b)
+        self.assertTrue(b <= b)
+
+    def test_id_comparisons_notimplemented(self) -> None:
+        identifier = new()
+        self.assertIs(ID.__le__(identifier, object()), NotImplemented)  # type: ignore[arg-type]
+        self.assertIs(ID.__gt__(identifier, object()), NotImplemented)  # type: ignore[arg-type]
+        self.assertIs(ID.__ge__(identifier, object()), NotImplemented)  # type: ignore[arg-type]
+        self.assertIs(ID.__ne__(identifier, object()), NotImplemented)  # type: ignore[arg-type]
+
     def test_id_is_zero_alias(self) -> None:
         self.assertTrue(NilID().is_zero())
         self.assertFalse(new().is_zero())

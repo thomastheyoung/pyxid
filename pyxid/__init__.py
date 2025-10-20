@@ -382,6 +382,27 @@ class ID:
             return NotImplemented
         return self.compare(other) < 0
 
+    def __le__(self, other: object) -> bool:
+        if not isinstance(other, (ID, bytes, bytearray, memoryview)):
+            return NotImplemented
+        return self.compare(other) <= 0
+
+    def __gt__(self, other: object) -> bool:
+        if not isinstance(other, (ID, bytes, bytearray, memoryview)):
+            return NotImplemented
+        return self.compare(other) > 0
+
+    def __ge__(self, other: object) -> bool:
+        if not isinstance(other, (ID, bytes, bytearray, memoryview)):
+            return NotImplemented
+        return self.compare(other) >= 0
+
+    def __ne__(self, other: object) -> bool:
+        eq_result = self.__eq__(other)
+        if eq_result is NotImplemented:
+            return NotImplemented
+        return not eq_result
+
     def compare(self, other: Union["ID", bytes, bytearray, memoryview]) -> int:
         other_bytes = self._compare_bytes(other)
         if self._bytes == other_bytes:
