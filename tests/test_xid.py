@@ -411,6 +411,24 @@ class TestXID(unittest.TestCase):
                 module = importlib.reload(pyxid)
                 _refresh_exports(module)
 
+    def test_sqlite_dbapi_roundtrip(self) -> None:
+        import sqlite3
+
+        pyxid.register_sqlite()
+        connection = sqlite3.connect(":memory:", detect_types=sqlite3.PARSE_DECLTYPES)
+        try:
+            connection.execute("CREATE TABLE records (value XID)")
+            identifier = new()
+            connection.execute("INSERT INTO records (value) VALUES (?)", (identifier,))
+            connection.execute("INSERT INTO records (value) VALUES (?)", (NilID(),))
+            connection.commit()
+            rows = connection.execute("SELECT value FROM records ORDER BY rowid").fetchall()
+        finally:
+            connection.close()
+
+        self.assertEqual(rows[0][0], identifier)
+        self.assertIsNone(rows[1][0])
+
     def test_json_helpers(self) -> None:
         identifier = new()
         self.assertEqual(identifier.__json__(), str(identifier))

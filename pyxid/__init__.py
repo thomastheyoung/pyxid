@@ -44,6 +44,7 @@ __all__ = [
     "to_sql_value",
     "from_sql_value",
     "SQLAlchemyXID",
+    "register_sqlite",
     "HAS_SQLALCHEMY",
 ]
 
@@ -506,6 +507,16 @@ class ID:
             return NotImplemented
         return not eq_result
 
+    def __conform__(self, protocol):  # pragma: no cover - sqlite specific runtime hook
+        """PEP 246 hook allowing DB-API adapters (e.g., sqlite3) to serialise IDs."""
+        try:
+            import sqlite3  # type: ignore
+        except ImportError:  # pragma: no cover - sqlite absent
+            return None
+        if protocol is getattr(sqlite3, "PrepareProtocol", None):
+            return str(self)
+        return None
+
     def compare(self, other: ComparableID) -> int:
         """Three-way comparison returning ``-1``, ``0`` or ``1``."""
         other_bytes = self._compare_bytes(other)
@@ -734,6 +745,45 @@ else:
 
         def __init__(self, *args, **kwargs):
             raise ImportError("SQLAlchemy must be installed to use SQLAlchemyXID")
+
+
+def register_sqlite(module: Optional[object] = None, type_name: str = "XID") -> None:
+    """Register adapters/converters for sqlite3 (or compatible DB-API driver).
+
+    Args:
+        module: sqlite3-compatible module. Defaults to the standard library
+            `sqlite3` module.
+        type_name: Declared SQL type that should map back to :class:`ID` when
+            used with ``detect_types=sqlite3.PARSE_DECLTYPES``.
+    """
+
+    try:
+        import sqlite3  # type: ignore
+    except ImportError as exc:  # pragma: no cover - sqlite not available
+        raise ImportError("sqlite3 is required to register adapters") from exc
+
+    dbapi = module or sqlite3
+
+    def _adapter(value: SqlValue) -> Optional[str]:
+        if isinstance(value, ID) and value.is_nil():
+            return None
+        converted = to_sql_value(value)
+        if isinstance(converted, ID):  # pragma: no cover - defensive
+            converted = str(converted)
+        return converted
+
+    def _converter(raw: bytes) -> Optional[ID]:
+        if raw is None:  # pragma: no cover - sqlite skips converter for NULL
+            return None
+        text = raw.decode("ascii")
+        if not text:  # pragma: no cover - defensive guard
+            return None
+        if len(text) != ENCODED_LEN:  # pragma: no cover - defensive guard
+            raise ErrInvalidID()
+        return from_sql_value(text)
+
+    dbapi.register_adapter(ID, _adapter)
+    dbapi.register_converter(type_name, _converter)
 class _SupportsBytes(Protocol):
     def __bytes__(self) -> bytes:
         ...
