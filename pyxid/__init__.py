@@ -790,13 +790,20 @@ def to_sql_value(value: SqlValue) -> Optional[str]:
 
     if value is None:
         return None
+
+    candidate: ID
     if isinstance(value, ID):
-        return str(value)
-    if isinstance(value, str):
-        return str(ID.from_string(value))
-    if isinstance(value, (bytes, bytearray, memoryview)):
-        return str(ID.from_bytes(bytes(value)))
-    raise TypeError(f"Unsupported value type for SQL conversion: {type(value).__name__}")
+        candidate = value
+    elif isinstance(value, str):
+        candidate = ID.from_string(value)
+    elif isinstance(value, (bytes, bytearray, memoryview)):
+        candidate = ID.from_bytes(bytes(value))
+    else:
+        raise TypeError(
+            f"Unsupported value type for SQL conversion: {type(value).__name__}"
+        )
+
+    return None if candidate.is_nil() else str(candidate)
 
 
 def from_sql_value(value: SqlValue) -> Optional[ID]:
@@ -875,12 +882,7 @@ def register_sqlite(module: Optional[Any] = None, type_name: str = "XID") -> Non
     dbapi = cast(Any, module or sqlite3)
 
     def _adapter(value: SqlValue) -> Optional[str]:
-        if isinstance(value, ID) and value.is_nil():
-            return None
-        converted = to_sql_value(value)
-        if isinstance(converted, ID):  # pragma: no cover - defensive
-            converted = str(converted)
-        return converted
+        return to_sql_value(value)
 
     def _converter(raw: bytes) -> Optional[ID]:
         if raw is None:  # pragma: no cover - sqlite skips converter for NULL

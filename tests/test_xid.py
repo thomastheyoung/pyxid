@@ -395,6 +395,12 @@ class TestXID(unittest.TestCase):
         self.assertEqual(to_sql_value(identifier), string_value)
         self.assertEqual(to_sql_value(string_value), string_value)
         self.assertEqual(to_sql_value(raw_bytes), string_value)
+        nil_identifier = NilID()
+        nil_string = str(nil_identifier)
+        nil_bytes = nil_identifier.bytes()
+        self.assertIsNone(to_sql_value(nil_identifier))
+        self.assertIsNone(to_sql_value(nil_string))
+        self.assertIsNone(to_sql_value(nil_bytes))
         self.assertIsNone(to_sql_value(None))
         with self.assertRaises(TypeError):
             to_sql_value(123)  # type: ignore[arg-type]
