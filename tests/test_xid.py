@@ -348,6 +348,40 @@ class TestXID(unittest.TestCase):
             self.assertIsNone(pyxid._read_platform_machine_id())
         fake_module.CloseKey.assert_called_once_with("key")
 
+    def test_read_platform_machine_id_freebsd(self) -> None:
+        process = SimpleNamespace(returncode=0, stdout="freebsd-id\n")
+        with mock.patch("pyxid.sys.platform", "freebsd13"), mock.patch(
+            "pyxid.subprocess.run", return_value=process
+        ):
+            self.assertEqual(pyxid._read_platform_machine_id(), "freebsd-id")
+
+    def test_read_platform_machine_id_freebsd_failure(self) -> None:
+        process = SimpleNamespace(returncode=1, stdout="freebsd-id\n")
+        with mock.patch("pyxid.sys.platform", "freebsd13"), mock.patch(
+            "pyxid.subprocess.run", return_value=process
+        ):
+            self.assertIsNone(pyxid._read_platform_machine_id())
+
+    def test_read_platform_machine_id_openbsd(self) -> None:
+        process = SimpleNamespace(returncode=0, stdout="openbsd-id\n")
+        with mock.patch("pyxid.sys.platform", "openbsd7"), mock.patch(
+            "pyxid.subprocess.run", return_value=process
+        ):
+            self.assertEqual(pyxid._read_platform_machine_id(), "openbsd-id")
+
+    def test_read_platform_machine_id_openbsd_failure(self) -> None:
+        process = SimpleNamespace(returncode=0, stdout="   \n")
+        with mock.patch("pyxid.sys.platform", "openbsd7"), mock.patch(
+            "pyxid.subprocess.run", return_value=process
+        ):
+            self.assertIsNone(pyxid._read_platform_machine_id())
+
+    def test_read_platform_machine_id_oserror(self) -> None:
+        with mock.patch("pyxid.sys.platform", "darwin"), mock.patch(
+            "pyxid.shutil.which", side_effect=OSError("boom")
+        ):
+            self.assertIsNone(pyxid._read_platform_machine_id())
+
     def test_read_machine_id_paths(self) -> None:
         with mock.patch.dict(os.environ, {"XID_MACHINE_ID": "42"}):
             self.assertEqual(pyxid._read_machine_id(), bytes([0x00, 0x00, 0x2A]))
