@@ -69,6 +69,16 @@ class _MachineIDError(RuntimeError):
 
 
 def _read_machine_id_from_env() -> Optional[bytes]:
+    """Read and validate the machine identifier override from the environment.
+
+    Returns:
+        Three-byte machine identifier when `XID_MACHINE_ID` is set and valid,
+        otherwise ``None``.
+
+    Raises:
+        _MachineIDError: If the environment value is not a base-10 integer in
+            the inclusive range ``[0, 0xFFFFFF]``.
+    """
     value = os.getenv("XID_MACHINE_ID")
     if not value:
         return None
@@ -82,6 +92,12 @@ def _read_machine_id_from_env() -> Optional[bytes]:
 
 
 def _read_platform_machine_id() -> Optional[str]:
+    """Best-effort platform specific machine identifier probe.
+
+    Returns a stable platform identifier string when available, or ``None`` if
+    the current operating system does not expose a machine UUID that matches
+    the behaviour of the Go reference implementation.
+    """
     platform = sys.platform
     try:
         if platform.startswith("linux"):
@@ -163,6 +179,14 @@ def _read_platform_machine_id() -> Optional[str]:
 
 
 def _read_machine_id() -> bytes:
+    """Resolve the 3-byte machine component used to seed new IDs.
+
+    Precedence mirrors the Go library:
+        1. `XID_MACHINE_ID` environment override.
+        2. Platform specific machine identifier.
+        3. Hostname based hash.
+        4. Random bytes from `os.urandom`.
+    """
     env_override = _read_machine_id_from_env()
     if env_override is not None:
         return env_override
@@ -206,6 +230,7 @@ _COUNTER = int.from_bytes(os.urandom(3), "big")
 
 
 def _next_counter() -> int:
+    """Atomically increment the global counter and return the lower 24 bits."""
     global _COUNTER
     with _COUNTER_LOCK:
         _COUNTER += 1
@@ -213,6 +238,7 @@ def _next_counter() -> int:
 
 
 def _time_seconds(value: Union[int, float, datetime]) -> int:
+    """Normalise timestamp inputs to integral seconds."""
     if isinstance(value, (int, float)):
         return int(value)
     if not isinstance(value, datetime):
@@ -223,6 +249,7 @@ def _time_seconds(value: Union[int, float, datetime]) -> int:
 
 
 def _encode(raw: bytes, out: Optional[MutableSequence[int]] = None) -> bytes:
+    """Encode a 12-byte identifier to its canonical base32 representation."""
     if len(raw) != RAW_LEN:
         raise ValueError("raw id must be 12 bytes")
     if out is None:
@@ -258,6 +285,7 @@ def _encode(raw: bytes, out: Optional[MutableSequence[int]] = None) -> bytes:
 
 
 def _decode(text: Union[str, bytes]) -> bytes:
+    """Decode an xid string back into its raw 12-byte representation."""
     if isinstance(text, str):
         try:
             raw = text.encode("ascii")
@@ -310,6 +338,7 @@ def _decode(text: Union[str, bytes]) -> bytes:
 
 
 def _new_raw(timestamp: int) -> bytes:
+    """Construct the raw 12-byte payload for a given timestamp."""
     counter = _next_counter()
     raw = bytearray(RAW_LEN)
     raw[0] = (timestamp >> 24) & 0xFF
@@ -343,19 +372,23 @@ class ID:
 
     @classmethod
     def new(cls) -> "ID":
+        """Return a freshly generated identifier using the current time."""
         timestamp = int(time.time())
         return cls(_new_raw(timestamp))
 
     @classmethod
     def new_with_time(cls, value: Union[int, float, datetime]) -> "ID":
+        """Create an identifier anchored to the provided timestamp value."""
         return cls(_new_raw(_time_seconds(value)))
 
     @classmethod
     def from_string(cls, value: Union[str, bytes]) -> "ID":
+        """Parse an identifier from its canonical 20-character string."""
         return cls(_decode(value))
 
     @classmethod
     def from_bytes(cls, value: Union[bytes, bytearray, memoryview]) -> "ID":
+        """Instantiate an ID from a 12-byte raw payload."""
         raw = bytes(value)
         if len(raw) != RAW_LEN:
             raise ErrInvalidID()
@@ -415,6 +448,7 @@ class ID:
         return hash(self._bytes)
 
     def _compare_bytes(self, other: Union["ID", bytes, bytearray, memoryview]) -> bytes:
+        """Normalise comparison operands to raw bytes, validating length."""
         if isinstance(other, ID):
             return other._bytes
         if isinstance(other, (bytes, bytearray, memoryview)):
@@ -459,6 +493,7 @@ class ID:
         return not eq_result
 
     def compare(self, other: Union["ID", bytes, bytearray, memoryview]) -> int:
+        """Three-way comparison returning ``-1``, ``0`` or ``1``."""
         other_bytes = self._compare_bytes(other)
         if self._bytes == other_bytes:
             return 0
@@ -467,12 +502,15 @@ class ID:
         return 1
 
     def encode(self, out: Optional[MutableSequence[int]] = None) -> bytes:
+        """Encode to the canonical string, optionally writing into ``out``."""
         return _encode(self._bytes, out)
 
     def bytes(self) -> bytes:
+        """Return the raw 12-byte representation."""
         return self._bytes
 
     def time(self) -> datetime:
+        """Return the embedded timestamp as a timezone-aware UTC datetime."""
         seconds = (
             (self._bytes[0] << 24)
             | (self._bytes[1] << 16)
@@ -482,6 +520,7 @@ class ID:
         return datetime.fromtimestamp(seconds, tz=timezone.utc)
 
     def machine(self) -> bytes:
+        """Return the three-byte machine identifier segment."""
         return self._bytes[4:7]
 
     def pid(self) -> int:
@@ -505,12 +544,15 @@ class ID:
         return self._bytes[9:12]
 
     def is_nil(self) -> bool:
+        """Return ``True`` if the identifier is equal to :func:`NilID`."""
         return self._bytes == _NIL_BYTES
 
     def is_zero(self) -> bool:
+        """Alias for :meth:`is_nil`, provided for drop-in Go compatibility."""
         return self.is_nil()
 
     def to_json_value(self) -> Optional[str]:
+        """Return the JSON-serialisable form: string or ``None`` for Nil IDs."""
         return None if self.is_nil() else str(self)
 
     def __json__(self) -> Optional[str]:
@@ -518,27 +560,32 @@ class ID:
 
     @classmethod
     def from_json_value(cls, value: Optional[str]) -> "ID":
+        """Reconstruct an :class:`ID` from the output of :meth:`to_json_value`."""
         if value is None:
             return NilID()
         return cls.from_string(value)
 
 
 def new() -> ID:
+    """Convenience wrapper returning :meth:`ID.new`."""
     timestamp = int(time.time())
     return ID(_new_raw(timestamp))
 
 
 def new_with_time(value: Union[int, float, datetime]) -> ID:
+    """Functional wrapper mirroring :meth:`ID.new_with_time`."""
     seconds = _time_seconds(value)
     return ID(_new_raw(seconds))
 
 
 def from_string(value: Union[str, bytes]) -> ID:
+    """Parse an :class:`ID` from its canonical 20-character string."""
     raw = _decode(value)
     return ID(raw)
 
 
 def from_bytes(value: Union[bytes, bytearray, memoryview]) -> ID:
+    """Instantiate an :class:`ID` from raw bytes, validating length."""
     raw = bytes(value)
     if len(raw) != RAW_LEN:
         raise ErrInvalidID()
@@ -546,10 +593,12 @@ def from_bytes(value: Union[bytes, bytearray, memoryview]) -> ID:
 
 
 def NilID() -> ID:
+    """Return the zero-valued identifier."""
     return ID(_NIL_BYTES)
 
 
 def sort_ids(ids: MutableSequence[ID]) -> None:
+    """Sort identifiers in place using their natural ordering."""
     ids.sort()
 
 
@@ -557,15 +606,17 @@ sort = sort_ids
 
 
 def json_default(obj: object) -> Optional[str]:
+    """`json.dumps` helper that serialises :class:`ID` instances."""
     if isinstance(obj, ID):
         return obj.to_json_value()
     raise TypeError(f"Object of type {obj.__class__.__name__} is not JSON serializable")
 
 
 class IDJSONEncoder(json.JSONEncoder):
-    """JSON encoder that knows how to serialize ID objects."""
+    """JSON encoder that serialises :class:`ID` instances automatically."""
 
     def default(self, obj: object) -> object:  # type: ignore[override]
+        """Serialise IDs via :meth:`ID.to_json_value`, else defer upstream."""
         if isinstance(obj, ID):
             return obj.to_json_value()
         return super().default(obj)
@@ -575,8 +626,12 @@ def id_object_hook(keys: Optional[Iterable[str]] = None) -> Callable[[dict], dic
     """Return an object_hook converting specified keys into ID instances.
 
     Args:
-        keys: Iterable of dictionary keys that should be converted. When None,
-            keys named "id" or "ID" are converted.
+        keys: Iterable of dictionary keys that should be converted. When ``None``,
+            keys named ``"id"`` or ``"ID"`` are converted.
+
+    Returns:
+        Callable suitable for ``json.loads(object_hook=...)`` that converts the
+        selected keys to :class:`ID` instances (or :func:`NilID` for ``None`` values).
     """
 
     convert_keys: Optional[set] = set(keys) if keys is not None else None
@@ -645,15 +700,17 @@ except ImportError:
 if HAS_SQLALCHEMY:
 
     class SQLAlchemyXID(_SATypeDecorator):  # type: ignore[name-defined]
-        """SQLAlchemy type that stores IDs as 20-character strings."""
+        """SQLAlchemy type decorator that persists IDs as 20-character strings."""
 
         impl = _SAString(ENCODED_LEN)  # type: ignore[operator]
         cache_ok = True
 
         def process_bind_param(self, value: SqlValue, dialect) -> Optional[str]:
+            """Convert IDs or compatible inputs to their database string form."""
             return to_sql_value(value)
 
         def process_result_value(self, value: SqlValue, dialect) -> Optional[ID]:
+            """Rehydrate database values into :class:`ID` instances."""
             return from_sql_value(value)
 
 else:
