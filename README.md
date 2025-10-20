@@ -29,6 +29,8 @@ pip install pyxid[dev]         # include pytest and pytest-cov
 
 ```python
 import pyxid
+import concurrent.futures
+import sqlite3
 
 identifier = pyxid.new()
 print(identifier)              # base32 string
@@ -55,7 +57,21 @@ conn.execute("CREATE TABLE items (value XID)")
 conn.execute("INSERT INTO items (value) VALUES (?)", (identifier,))
 fetched = conn.execute("SELECT value FROM items").fetchone()[0]
 assert fetched == identifier
+
+# Multi-process generation (ProcessPoolExecutor example)
+def generate_many(count: int) -> list[pyxid.ID]:
+    return [pyxid.new() for _ in range(count)]
+
+with concurrent.futures.ProcessPoolExecutor() as pool:
+    batches = list(pool.map(generate_many, [1000] * 4))
+    assert len({str(id_) for batch in batches for id_ in batch}) == 4000
 ```
+
+## Containers & Deployment
+
+- pyxid hashes hostname when platform IDs are unavailable; in Docker/Kubernetes ensure each container has a distinct hostname (default in Docker). Set `XID_MACHINE_ID` explicitly for full control.
+- When using read-only containers, confirm `/etc/machine-id` (or platform equivalent) is accessible; otherwise pyxid falls back to hostname hashing.
+- For reproducible builds, set `XID_MACHINE_ID` and `TZ` to avoid environment-dependent variations during tests.
 
 ## Feature Comparison
 
@@ -68,6 +84,13 @@ assert fetched == identifier
 | SQL database integration                   | ✅ (`Value`, `Scan`) | ✅ (`to_sql_value`, `from_sql_value`, `register_sqlite`, `SQLAlchemyXID`) |
 | Formatting helpers                         | ✅ (`String`) | ✅ (`__str__`, `__format__`, raw/upper/lower specifiers) |
 | PID / counter fixed-width accessors        | ✅           | ✅ (`pid_bytes`, `counter_bytes`) |
+
+## Performance Tuning Tips
+
+- Reuse worker processes (e.g., via `multiprocessing` pools) to amortize module import and machine-ID discovery costs.
+- Avoid expensive string conversions in tight loops; cache `str(id_)` if it is used repeatedly.
+- Configure `PYTHONHASHSEED` and random seeding when benchmarking to reduce variance; pyxid seeds counters using `os.urandom`.
+- For burst workloads, batch ID generation (e.g., `[pyxid.new() for _ in range(1000)]`) and perform downstream serialization asynchronously.
 
 ## Performance
 
@@ -89,6 +112,13 @@ print(f"{500_000/elapsed:.0f} ids/sec")
 ```
 
 Compared to the Go implementation (`go test -bench=.` typically yields ~3-5M ids/sec on similar hardware), `pyxid` is slower—as expected for Python—but still well suited for most application workloads that need collision-free, sortable identifiers.
+
+## Migrating from Other ID Systems
+
+- **UUIDv4**: Replace `uuid.uuid4().hex` with `str(pyxid.new())`. Expect 20-character sortable strings instead of 32-character hex.
+- **Snowflake**: pyxid preserves chronological ordering; if you need to backfill historical timestamps use `pyxid.new_with_time(dt)`.
+- **MongoDB ObjectId**: Both are 12 bytes; convert raw bytes with `pyxid.from_bytes(object_id.binary)` if needed, though the layout differs.
+- During phased rollouts, dual-write both old and new IDs, then backfill using `pyxid.from_string` or `pyxid.from_bytes` to normalize stored data.
 
 ## Additional Notes
 
