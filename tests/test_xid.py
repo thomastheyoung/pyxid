@@ -6,11 +6,12 @@ import os
 import pickle
 import random
 import string
+import threading
 import sys
 import unittest
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, List
 from unittest import mock
 
 import pyxid
@@ -55,6 +56,9 @@ def _refresh_exports(module: Any) -> None:
     HAS_SQLALCHEMY = module.HAS_SQLALCHEMY
     SQLAlchemyXID = module.SQLAlchemyXID
 
+
+_refresh_exports(pyxid)
+
 try:
     from hypothesis import given, strategies as st
     HAS_HYPOTHESIS = True
@@ -67,6 +71,9 @@ except ImportError:  # pragma: no cover - optional dependency
 
     class _StubStrategies:
         def binary(self, *args, **kwargs):  # type: ignore
+            return object()
+
+        def integers(self, *args, **kwargs):  # type: ignore
             return object()
 
     st = _StubStrategies()  # type: ignore
@@ -225,6 +232,12 @@ class TestXID(unittest.TestCase):
         self.assertEqual(decoded, identifier)
         self.assertEqual(decoded.bytes(), raw)
 
+    @unittest.skipUnless(HAS_HYPOTHESIS, "Hypothesis not installed")
+    @given(st.integers(min_value=0, max_value=2**32 - 1))
+    def test_timestamp_roundtrip_hypothesis(self, value: int) -> None:
+        identifier = new_with_time(value)
+        self.assertEqual(int(identifier.time().timestamp()), value)
+
     def test_id_constructor_and_comparisons(self) -> None:
         base = new()
         duplicate = ID(base)
@@ -351,6 +364,29 @@ class TestXID(unittest.TestCase):
         module = importlib.reload(pyxid)
         _refresh_exports(module)
 
+    def test_concurrent_uniqueness(self) -> None:
+        ids: List[ID] = []
+        lock = threading.Lock()
+
+        def produce(count: int) -> None:
+            local = [new() for _ in range(count)]
+            with lock:
+                ids.extend(local)
+
+        threads = [threading.Thread(target=produce, args=(250,)) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        self.assertEqual(len(ids), 8 * 250)
+        self.assertEqual(len({str(identifier) for identifier in ids}), len(ids))
+
+    def test_far_future_timestamp(self) -> None:
+        future = datetime(2100, 1, 1, tzinfo=timezone.utc)
+        identifier = new_with_time(future)
+        self.assertEqual(identifier.time().year, 2100)
+
     def test_sql_value_helpers(self) -> None:
         identifier = new()
         string_value = str(identifier)
@@ -374,6 +410,13 @@ class TestXID(unittest.TestCase):
             from_sql_value(123)  # type: ignore[arg-type]
         with self.assertRaises(ErrInvalidID):
             from_sql_value("invalid")
+
+    def test_scan_classmethod(self) -> None:
+        identifier = new()
+        self.assertEqual(ID.scan(str(identifier)), identifier)
+        self.assertTrue(ID.scan(None).is_nil())
+        with self.assertRaises(TypeError):
+            ID.scan(object())  # type: ignore[arg-type]
 
     @unittest.skipUnless(HAS_SQLALCHEMY, "SQLAlchemy not installed")
     def test_sqlalchemy_type_roundtrip(self) -> None:
@@ -493,6 +536,16 @@ class TestXID(unittest.TestCase):
 
         with self.assertRaises(TypeError):
             json.dumps(Custom(), cls=IDJSONEncoder)
+
+    def test_marshal_text_roundtrip(self) -> None:
+        identifier = new()
+        text = identifier.marshal_text()
+        rebuilt = ID.from_text(text)
+        self.assertEqual(rebuilt, identifier)
+
+        target = NilID()
+        target.__unmarshal_text__(text)
+        self.assertEqual(target, identifier)
 
     def test_id_object_hook_default_keys(self) -> None:
         identifier = new()

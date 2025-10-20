@@ -77,7 +77,7 @@ with concurrent.futures.ProcessPoolExecutor() as pool:
 
 | Capability                                 | Go `rs/xid`          | `pyxid`                                                                   |
 | ------------------------------------------ | -------------------- | ------------------------------------------------------------------------- |
-| 12-byte, k-sortable identifiers            | ✅                   | ✅                                                                        |
+| 12-byte, k-sortable identifiers            | ✅                   | ✅ (lexicographically sorted by timestamp, 1-second precision)            |
 | Custom counter seeded with PID / cpuset    | ✅                   | ✅                                                                        |
 | Environment → platform → hostname fallback | ✅                   | ✅                                                                        |
 | JSON marshal/unmarshal helpers             | ✅ (`MarshalJSON`)   | ✅ (`IDJSONEncoder`, `id_object_hook`, `json_default`)                    |
@@ -113,6 +113,11 @@ print(f"{500_000/elapsed:.0f} ids/sec")
 
 Compared to the Go implementation (`go test -bench=.` typically yields ~3-5M ids/sec on similar hardware), `pyxid` is slower—as expected for Python—but still well suited for most application workloads that need collision-free, sortable identifiers.
 
+### Encoding Notes
+
+pyxid uses the same 20-character base32 alphabet as MongoDB ObjectId (`0123456789abcdefghijklmnopqrstuv`).
+This differs from the RFC 4648 base32hex alphabet and avoids padding, matching the Go reference implementation.
+
 ### Benchmark Scripts
 
 The `benchmarks/` directory contains quick probes you can run locally:
@@ -137,3 +142,5 @@ Use these as starting points for your own profiling; results vary by hardware an
 - The package maintains 100 % test coverage to ensure feature parity with the Go reference implementation.
 - JSON and SQL helpers are optional; import only what you need.
 - See `tests/test_xid.py` for thorough examples, including platform-specific machine ID fallbacks, JSON encoding, SQLAlchemy integration, and formatting.
+- Thread-safe: `pyxid.new()` uses a shared counter to guarantee uniqueness across threads within a process.
+- Counter wraparound: up to 16,777,216 IDs per second per process before the counter wraps (matching the Go implementation).

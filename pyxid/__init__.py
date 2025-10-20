@@ -1,9 +1,16 @@
 """
 Python port of the rs/xid library.
 
-Provides globally unique, k-sortable 12-byte identifiers with a canonical
-base32 string representation. The implementation follows the reference Go
-library at https://github.com/rs/xid.
+Provides globally unique, k-sortable 12-byte identifiers with a canonical,
+MongoDB-compatible base32 string representation. IDs preserve creation-time
+ordering (1-second granularity), are thread-safe via a shared counter, and
+wrap after 16,777,216 increments per second per process. The layout matches the
+Go reference implementation at https://github.com/rs/xid:
+
+    Bytes 0-3  : Unix timestamp (seconds, big-endian)
+    Bytes 4-6  : Machine identifier (platform/hostname/random fallback)
+    Bytes 7-8  : Process identifier (lower 16 bits)
+    Bytes 9-11 : Counter (24-bit monotonic)
 """
 
 from __future__ import annotations
@@ -58,6 +65,7 @@ __all__ = [
     "SQLAlchemyXID",
     "register_sqlite",
     "HAS_SQLALCHEMY",
+    "id_field",
 ]
 
 
@@ -69,6 +77,7 @@ class _SupportsBytes(Protocol):
 BytesLike = Union[bytes, bytearray, memoryview]
 ComparableID = Union["ID", _SupportsBytes, BytesLike]
 
+# Custom base32 alphabet (compatible with MongoDB ObjectId, not RFC 4648)
 ENCODING = b"0123456789abcdefghijklmnopqrstuv"
 DECODING = bytearray([0xFF] * 256)
 for idx, char in enumerate(ENCODING):
@@ -82,7 +91,11 @@ _NIL_BYTES = b"\x00" * RAW_LEN
 class ErrInvalidID(ValueError):
     """Raised when attempting to decode an invalid XID string or byte sequence."""
 
-    def __init__(self, value: Optional[Union[str, bytes, bytearray, memoryview]] = None) -> None:
+    def __init__(
+        self,
+        value: Optional[Union[str, bytes, bytearray, memoryview]] = None,
+        reason: Optional[str] = None,
+    ) -> None:
         if value is None:
             message = "xid: invalid ID"
         elif isinstance(value, str):
@@ -90,6 +103,8 @@ class ErrInvalidID(ValueError):
         else:
             snippet_bytes = bytes(value)[:12]
             message = f"xid: invalid ID: {snippet_bytes.hex()}"
+        if reason:
+            message = f"{message} ({reason})"
         super().__init__(message)
 
 
@@ -254,7 +269,8 @@ def _read_machine_id() -> bytes:
 
 
 _MACHINE_ID = _read_machine_id()
-_PID = os.getpid()
+# PID truncated to 16 bits to match XID specification
+_PID = os.getpid() & 0xFFFF
 
 try:
     cpuset_path = Path("/proc/self/cpuset")
@@ -327,15 +343,15 @@ def _decode(text: Union[str, bytes]) -> bytes:
         try:
             raw = text.encode("ascii")
         except UnicodeEncodeError as exc:
-            raise ErrInvalidID() from exc
+            raise ErrInvalidID(text, reason="non-ascii characters") from exc
     else:
         raw = text
     if len(raw) != ENCODED_LEN:
-        raise ErrInvalidID()
+        raise ErrInvalidID(raw, reason="incorrect length")
 
     for byte in raw:
         if DECODING[byte] == 0xFF:
-            raise ErrInvalidID()
+            raise ErrInvalidID(raw, reason="invalid character")
 
     dest = bytearray(RAW_LEN)
     dest[11] = (
@@ -343,7 +359,7 @@ def _decode(text: Union[str, bytes]) -> bytes:
         & 0xFF
     )
     if ENCODING[(dest[11] << 4) & 0x1F] != raw[19]:
-        raise ErrInvalidID()
+        raise ErrInvalidID(raw, reason="invalid checksum")
     dest[10] = ((DECODING[raw[16]] << 3) | (DECODING[raw[17]] >> 2)) & 0xFF
     dest[9] = ((DECODING[raw[14]] << 5) | DECODING[raw[15]]) & 0xFF
     dest[8] = (
@@ -632,6 +648,20 @@ class ID:
         """Return the JSON-serialisable form: string or ``None`` for Nil IDs."""
         return None if self.is_nil() else str(self)
 
+    def marshal_text(self) -> builtins.bytes:
+        """Return the textual representation as bytes (Go MarshalText parity)."""
+        return _encode(self._bytes)
+
+    def __marshal_text__(self) -> builtins.bytes:
+        """PEP 544-style hook mirroring Go's MarshalText."""
+        return self.marshal_text()
+
+    def __unmarshal_text__(self, text: Union[str, builtins.bytes]) -> None:
+        """Populate the identifier from its textual representation."""
+        decoded = _decode(text)
+        object.__setattr__(self, "_bytes", decoded)
+        self._str_cache = None
+
     def __json__(self) -> Optional[str]:
         return self.to_json_value()
 
@@ -641,6 +671,17 @@ class ID:
         if value is None:
             return NilID()
         return cls.from_string(value)
+
+    @classmethod
+    def from_text(cls, text: Union[str, builtins.bytes]) -> "ID":
+        """Construct an identifier from its textual representation."""
+        return cls(_decode(text))
+
+    @classmethod
+    def scan(cls, value: SqlValue) -> "ID":
+        """Scan a database value into an ID (Go sql.Scanner compatibility)."""
+        scanned = from_sql_value(value)
+        return scanned if scanned is not None else cls(_NIL_BYTES)
 
 
 def new() -> ID:
@@ -737,7 +778,7 @@ def id_object_hook(keys: Optional[Iterable[str]] = None) -> Callable[[dict], dic
     return hook
 
 
-SqlValue = Optional[Union["ID", str, bytes, bytearray, memoryview]]
+SqlValue = Optional[Union["ID", str, builtins.bytes, bytearray, memoryview]]
 
 
 _SAString: Any
