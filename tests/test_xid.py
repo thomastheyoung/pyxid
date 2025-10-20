@@ -144,6 +144,22 @@ class TestXID(unittest.TestCase):
         cls_identifier = ID.new_with_time(naive)
         self.assertEqual(cls_identifier.time(), expected)
 
+    def test_encode_invalid_inputs(self) -> None:
+        with self.assertRaises(ValueError):
+            pyxid._encode(b"\x01\x02")  # too short
+        destination = bytearray(ENCODED_LEN - 1)
+        with self.assertRaises(ValueError):
+            pyxid._encode(NilID().bytes(), destination)
+
+    def test_decode_invalid_inputs(self) -> None:
+        # Non-ASCII input should trigger ErrInvalidID
+        with self.assertRaises(ErrInvalidID):
+            pyxid._decode("é" * ENCODED_LEN)
+        # Character outside the encoding alphabet is rejected
+        bad = "9m4e2mr0ui3e8a215n4!"  # bang is not part of the alphabet
+        with self.assertRaises(ErrInvalidID):
+            pyxid._decode(bad)
+
     def test_from_bytes(self) -> None:
         raw = bytes([0x4D, 0x88, 0xE1, 0x5B, 0x60, 0xF4, 0x86, 0xE4, 0x28, 0x41, 0x2D, 0xC9])
         identifier = from_bytes(raw)
