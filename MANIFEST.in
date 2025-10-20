@@ -1,0 +1,2 @@
+recursive-include pyxid py.typed
+include README.md

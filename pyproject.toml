@@ -9,17 +9,31 @@ description = "Python port of the rs/xid globally unique ID generator"
 readme = "README.md"
 requires-python = ">=3.8"
 license = {text = "MIT"}
-authors = [{name = "pyxid contributors"}]
-keywords = ["xid", "identifier", "uuid", "unique id"]
+authors = [{name = "pyxid contributors", email = "maintainer@example.com"}]
+keywords = ["xid", "identifier", "uuid", "unique id", "distributed", "sortable"]
 classifiers = [
+    "Development Status :: 4 - Beta",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "License :: OSI Approved :: MIT License",
     "Intended Audience :: Developers",
     "Topic :: Database",
     "Topic :: Software Development :: Libraries",
+    "Operating System :: OS Independent",
+    "Typing :: Typed",
 ]
 dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/your-org/pyxid"
+Repository = "https://github.com/your-org/pyxid"
+Issues = "https://github.com/your-org/pyxid/issues"
+Documentation = "https://github.com/your-org/pyxid#readme"
 
 [project.optional-dependencies]
 dev = ["pytest", "pytest-cov"]
@@ -28,3 +42,6 @@ sqlalchemy = ["SQLAlchemy>=1.4"]
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["pyxid*"]
+
+[tool.setuptools.package-data]
+pyxid = ["py.typed"]
