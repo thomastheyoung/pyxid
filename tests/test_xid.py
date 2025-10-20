@@ -4,11 +4,35 @@ import json
 import os
 import random
 import string
-import unittest
 import sys
-from types import SimpleNamespace
+import unittest
 from datetime import datetime, timezone
+from types import SimpleNamespace
+from typing import Any
 from unittest import mock
+
+
+def _refresh_exports(module: Any) -> None:
+    global ENCODED_LEN, ErrInvalidID, ID, IDJSONEncoder, HAS_SQLALCHEMY, NilID
+    global RAW_LEN, SQLAlchemyXID, from_bytes, from_string, from_sql_value
+    global id_object_hook, new, new_with_time, sort_ids, to_sql_value
+
+    ENCODED_LEN = module.ENCODED_LEN
+    ErrInvalidID = module.ErrInvalidID
+    ID = module.ID
+    IDJSONEncoder = module.IDJSONEncoder
+    HAS_SQLALCHEMY = module.HAS_SQLALCHEMY
+    NilID = module.NilID
+    RAW_LEN = module.RAW_LEN
+    SQLAlchemyXID = module.SQLAlchemyXID
+    from_bytes = module.from_bytes
+    from_string = module.from_string
+    from_sql_value = module.from_sql_value
+    id_object_hook = module.id_object_hook
+    new = module.new
+    new_with_time = module.new_with_time
+    sort_ids = module.sort_ids
+    to_sql_value = module.to_sql_value
 
 import pyxid
 from pyxid import (
@@ -16,14 +40,18 @@ from pyxid import (
     ErrInvalidID,
     ID,
     IDJSONEncoder,
+    HAS_SQLALCHEMY,
     NilID,
     RAW_LEN,
+    SQLAlchemyXID,
+    from_sql_value,
     from_bytes,
     from_string,
     id_object_hook,
     new,
     new_with_time,
     sort_ids,
+    to_sql_value,
 )
 
 
@@ -246,6 +274,107 @@ class TestXID(unittest.TestCase):
         self.assertEqual(format(identifier, "s^24"), format(string_form, "^24"))
         with self.assertRaises(ValueError):
             format(identifier, "unknown")
+
+    def test_sql_value_helpers(self) -> None:
+        identifier = new()
+        string_value = str(identifier)
+        raw_bytes = identifier.bytes()
+
+        self.assertEqual(to_sql_value(identifier), string_value)
+        self.assertEqual(to_sql_value(string_value), string_value)
+        self.assertEqual(to_sql_value(raw_bytes), string_value)
+        self.assertIsNone(to_sql_value(None))
+        with self.assertRaises(TypeError):
+            to_sql_value(123)  # type: ignore[arg-type]
+        with self.assertRaises(ErrInvalidID):
+            to_sql_value("invalid")
+
+        self.assertEqual(from_sql_value(identifier), identifier)
+        self.assertEqual(from_sql_value(string_value), identifier)
+        self.assertEqual(from_sql_value(raw_bytes), identifier)
+        self.assertEqual(from_sql_value(memoryview(raw_bytes)), identifier)
+        self.assertIsNone(from_sql_value(None))
+        with self.assertRaises(TypeError):
+            from_sql_value(123)  # type: ignore[arg-type]
+        with self.assertRaises(ErrInvalidID):
+            from_sql_value("invalid")
+
+    @unittest.skipUnless(HAS_SQLALCHEMY, "SQLAlchemy not installed")
+    def test_sqlalchemy_type_roundtrip(self) -> None:
+        if not HAS_SQLALCHEMY:
+            self.skipTest("SQLAlchemy not installed")
+        from sqlalchemy import Column, Integer, create_engine
+        from sqlalchemy.orm import Session, declarative_base
+
+        Base = declarative_base()
+
+        class Record(Base):
+            __tablename__ = "xid_records"
+            pk = Column(Integer, primary_key=True)
+            value = Column(SQLAlchemyXID(), nullable=True)
+
+        engine = create_engine("sqlite:///:memory:")
+        Base.metadata.create_all(engine)
+
+        identifier = new()
+        with Session(engine) as session:
+            session.add_all([Record(value=identifier), Record(value=None)])
+            session.commit()
+            rows = session.query(Record).order_by(Record.pk).all()
+
+        engine.dispose()
+
+        self.assertEqual(len(rows), 2)
+        self.assertIsInstance(rows[0].value, ID)
+        self.assertEqual(rows[0].value, identifier)
+        self.assertIsNone(rows[1].value)
+
+    @unittest.skipUnless(HAS_SQLALCHEMY, "SQLAlchemy not installed")
+    def test_sqlalchemy_type_fallback_reload(self) -> None:
+        with mock.patch.dict(sys.modules, {"sqlalchemy": None, "sqlalchemy.types": None}):
+            module = importlib.reload(pyxid)
+            try:
+                self.assertFalse(module.HAS_SQLALCHEMY)
+                with self.assertRaises(ImportError):
+                    module.SQLAlchemyXID()
+            finally:
+                module = importlib.reload(pyxid)
+                _refresh_exports(module)
+
+    @unittest.skipIf(HAS_SQLALCHEMY, "SQLAlchemy installed")
+    def test_sqlalchemy_type_requires_dependency(self) -> None:
+        with self.assertRaises(ImportError):
+            SQLAlchemyXID()
+
+    def test_sqlalchemy_type_with_fake_types(self) -> None:
+        fake_types = SimpleNamespace()
+
+        class FakeTypeDecorator:
+            cache_ok = True
+
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+        class FakeString:
+            def __init__(self, length: int) -> None:
+                self.length = length
+
+        fake_types.TypeDecorator = FakeTypeDecorator
+        fake_types.String = FakeString
+        fake_sqlalchemy = SimpleNamespace(types=fake_types)
+
+        with mock.patch.dict(sys.modules, {"sqlalchemy": fake_sqlalchemy, "sqlalchemy.types": fake_types}):
+            module = importlib.reload(pyxid)
+            try:
+                _refresh_exports(module)
+                self.assertTrue(module.HAS_SQLALCHEMY)
+                type_instance = module.SQLAlchemyXID()
+                identifier = module.new()
+                self.assertEqual(type_instance.process_bind_param(identifier, None), str(identifier))
+                self.assertEqual(type_instance.process_result_value(str(identifier), None), identifier)
+            finally:
+                module = importlib.reload(pyxid)
+                _refresh_exports(module)
 
     def test_json_helpers(self) -> None:
         identifier = new()
@@ -509,30 +638,17 @@ class TestXID(unittest.TestCase):
             self.assertEqual(pyxid._read_machine_id(), b"\x01\x02\x03")
 
     def test_cpuset_pid_hashing(self) -> None:
-        def refresh_exports() -> None:
-            global ENCODED_LEN, ErrInvalidID, ID, NilID, RAW_LEN, from_bytes, from_string, new, new_with_time, sort_ids
-            ENCODED_LEN = pyxid.ENCODED_LEN
-            ErrInvalidID = pyxid.ErrInvalidID
-            ID = pyxid.ID
-            NilID = pyxid.NilID
-            RAW_LEN = pyxid.RAW_LEN
-            from_bytes = pyxid.from_bytes
-            from_string = pyxid.from_string
-            new = pyxid.new
-            new_with_time = pyxid.new_with_time
-            sort_ids = pyxid.sort_ids
-
         with mock.patch("pathlib.Path.read_bytes", return_value=b"/sandbox\n"), mock.patch(
             "os.getpid", return_value=1234
         ):
             module = importlib.reload(pyxid)
-            refresh_exports()
+            _refresh_exports(module)
         try:
             expected = 1234 ^ module.binascii.crc32(b"/sandbox\n")
             self.assertEqual(module._PID, expected)
         finally:
             module = importlib.reload(pyxid)
-            refresh_exports()
+            _refresh_exports(module)
 
 
 

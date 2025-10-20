@@ -36,6 +36,10 @@ __all__ = [
     "json_default",
     "IDJSONEncoder",
     "id_object_hook",
+    "to_sql_value",
+    "from_sql_value",
+    "SQLAlchemyXID",
+    "HAS_SQLALCHEMY",
 ]
 
 ENCODING = b"0123456789abcdefghijklmnopqrstuv"
@@ -565,3 +569,68 @@ def id_object_hook(keys: Optional[Iterable[str]] = None) -> Callable[[dict], dic
         return obj
 
     return hook
+
+
+SqlValue = Optional[Union["ID", str, bytes, bytearray, memoryview]]
+
+
+def to_sql_value(value: SqlValue) -> Optional[str]:
+    """Convert an ID-like value into its database representation."""
+
+    if value is None:
+        return None
+    if isinstance(value, ID):
+        return str(value)
+    if isinstance(value, str):
+        return str(ID.from_string(value))
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return str(ID.from_bytes(bytes(value)))
+    raise TypeError(f"Unsupported value type for SQL conversion: {type(value).__name__}")
+
+
+def from_sql_value(value: SqlValue) -> Optional[ID]:
+    """Convert a database value back into an ID instance."""
+
+    if value is None:
+        return None
+    if isinstance(value, ID):
+        return value
+    if isinstance(value, str):
+        return ID.from_string(value)
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return ID.from_bytes(bytes(value))
+    raise TypeError(f"Unsupported value type for SQL conversion: {type(value).__name__}")
+
+
+try:  # Optional SQLAlchemy support
+    from sqlalchemy.types import String as _SAString
+    from sqlalchemy.types import TypeDecorator as _SATypeDecorator
+
+    HAS_SQLALCHEMY = True
+except ImportError:
+    _SAString = None
+    _SATypeDecorator = None
+    HAS_SQLALCHEMY = False
+
+
+if HAS_SQLALCHEMY:
+
+    class SQLAlchemyXID(_SATypeDecorator):  # type: ignore[name-defined]
+        """SQLAlchemy type that stores IDs as 20-character strings."""
+
+        impl = _SAString(ENCODED_LEN)  # type: ignore[operator]
+        cache_ok = True
+
+        def process_bind_param(self, value: SqlValue, dialect) -> Optional[str]:
+            return to_sql_value(value)
+
+        def process_result_value(self, value: SqlValue, dialect) -> Optional[ID]:
+            return from_sql_value(value)
+
+else:
+
+    class SQLAlchemyXID:
+        """Placeholder type raising when SQLAlchemy is unavailable."""
+
+        def __init__(self, *args, **kwargs):
+            raise ImportError("SQLAlchemy must be installed to use SQLAlchemyXID")
