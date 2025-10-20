@@ -82,6 +82,8 @@ ENCODING = b"0123456789abcdefghijklmnopqrstuv"
 DECODING = bytearray([0xFF] * 256)
 for idx, char in enumerate(ENCODING):
     DECODING[char] = idx
+    if 97 <= char <= 122:  # map uppercase ASCII letters alongside lowercase glyphs
+        DECODING[char - 32] = idx
 
 ENCODED_LEN = 20
 RAW_LEN = 12
@@ -358,7 +360,7 @@ def _decode(text: Union[str, bytes]) -> bytes:
         ((DECODING[raw[17]] << 6) | (DECODING[raw[18]] << 1) | (DECODING[raw[19]] >> 4))
         & 0xFF
     )
-    if ENCODING[(dest[11] << 4) & 0x1F] != raw[19]:
+    if DECODING[raw[19]] != ((dest[11] << 4) & 0x1F):
         raise ErrInvalidID(raw, reason="invalid checksum")
     dest[10] = ((DECODING[raw[16]] << 3) | (DECODING[raw[17]] >> 2)) & 0xFF
     dest[9] = ((DECODING[raw[14]] << 5) | DECODING[raw[15]]) & 0xFF

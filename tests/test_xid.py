@@ -161,6 +161,13 @@ class TestXID(unittest.TestCase):
         )
         self.assertEqual(identifier, expected)
 
+    def test_from_string_uppercase(self) -> None:
+        value = "9m4e2mr0ui3e8a215n4g"
+        expected = ID(
+            bytes([0x4D, 0x88, 0xE1, 0x5B, 0x60, 0xF4, 0x86, 0xE4, 0x28, 0x41, 0x2D, 0xC9])
+        )
+        self.assertEqual(from_string(value.upper()), expected)
+
     def test_from_string_invalid(self) -> None:
         with self.assertRaises(ErrInvalidID):
             from_string("invalid")
@@ -616,6 +623,9 @@ class TestXID(unittest.TestCase):
                 try:
                     candidate = from_string(mutated)
                 except ErrInvalidID:
+                    continue
+                if char.lower() == base_string[index]:
+                    self.assertEqual(candidate, base)
                     continue
                 self.assertNotEqual(candidate, base)
 
