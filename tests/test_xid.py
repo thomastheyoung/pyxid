@@ -13,6 +13,48 @@ from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
+import pyxid
+
+ID = pyxid.ID
+NilID = pyxid.NilID
+new = pyxid.new
+new_with_time = pyxid.new_with_time
+from_string = pyxid.from_string
+from_bytes = pyxid.from_bytes
+sort_ids = pyxid.sort_ids
+to_sql_value = pyxid.to_sql_value
+from_sql_value = pyxid.from_sql_value
+id_object_hook = pyxid.id_object_hook
+ENCODED_LEN = pyxid.ENCODED_LEN
+RAW_LEN = pyxid.RAW_LEN
+ErrInvalidID = pyxid.ErrInvalidID
+IDJSONEncoder = pyxid.IDJSONEncoder
+HAS_SQLALCHEMY = pyxid.HAS_SQLALCHEMY
+SQLAlchemyXID = pyxid.SQLAlchemyXID
+
+
+def _refresh_exports(module: Any) -> None:
+    global ID, NilID, new, new_with_time, from_string, from_bytes
+    global sort_ids, to_sql_value, from_sql_value, id_object_hook
+    global ENCODED_LEN, RAW_LEN, ErrInvalidID, IDJSONEncoder, HAS_SQLALCHEMY, SQLAlchemyXID
+
+    ID = module.ID
+    NilID = module.NilID
+    new = module.new
+    new_with_time = module.new_with_time
+    from_string = module.from_string
+    from_bytes = module.from_bytes
+    sort_ids = module.sort_ids
+    to_sql_value = module.to_sql_value
+    from_sql_value = module.from_sql_value
+    id_object_hook = module.id_object_hook
+    ENCODED_LEN = module.ENCODED_LEN
+    RAW_LEN = module.RAW_LEN
+    ErrInvalidID = module.ErrInvalidID
+    IDJSONEncoder = module.IDJSONEncoder
+    HAS_SQLALCHEMY = module.HAS_SQLALCHEMY
+    SQLAlchemyXID = module.SQLAlchemyXID
+
 try:
     from hypothesis import given, strategies as st
     HAS_HYPOTHESIS = True
@@ -28,50 +70,6 @@ except ImportError:  # pragma: no cover - optional dependency
             return object()
 
     st = _StubStrategies()  # type: ignore
-
-
-def _refresh_exports(module: Any) -> None:
-    global ENCODED_LEN, ErrInvalidID, ID, IDJSONEncoder, HAS_SQLALCHEMY, NilID
-    global RAW_LEN, SQLAlchemyXID, from_bytes, from_string, from_sql_value
-    global id_object_hook, new, new_with_time, sort_ids, to_sql_value
-
-    ENCODED_LEN = module.ENCODED_LEN
-    ErrInvalidID = module.ErrInvalidID
-    ID = module.ID
-    IDJSONEncoder = module.IDJSONEncoder
-    HAS_SQLALCHEMY = module.HAS_SQLALCHEMY
-    NilID = module.NilID
-    RAW_LEN = module.RAW_LEN
-    SQLAlchemyXID = module.SQLAlchemyXID
-    from_bytes = module.from_bytes
-    from_string = module.from_string
-    from_sql_value = module.from_sql_value
-    id_object_hook = module.id_object_hook
-    new = module.new
-    new_with_time = module.new_with_time
-    sort_ids = module.sort_ids
-    to_sql_value = module.to_sql_value
-
-import pyxid
-from pyxid import (
-    ENCODED_LEN,
-    ErrInvalidID,
-    ID,
-    IDJSONEncoder,
-    HAS_SQLALCHEMY,
-    NilID,
-    RAW_LEN,
-    SQLAlchemyXID,
-    from_sql_value,
-    from_bytes,
-    from_string,
-    id_object_hook,
-    new,
-    new_with_time,
-    sort_ids,
-    to_sql_value,
-)
-
 
 class TestXID(unittest.TestCase):
     def setUp(self) -> None:
@@ -551,7 +549,6 @@ class TestXID(unittest.TestCase):
     def test_from_string_random_mutations(self) -> None:
         base = new()
         base_string = str(base)
-        alphabet = pyxid.ENCODING.decode("ascii")
         for index in range(len(base_string)):
             for char in string.ascii_letters + string.digits:
                 if char == base_string[index]:

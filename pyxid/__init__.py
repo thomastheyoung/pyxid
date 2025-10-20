@@ -9,6 +9,7 @@ library at https://github.com/rs/xid.
 from __future__ import annotations
 
 import binascii
+import builtins
 import hashlib
 import json
 import os
@@ -19,7 +20,18 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Iterable, MutableSequence, Optional, Protocol, Union
+from typing import (
+    Any,
+    Callable,
+    Iterable,
+    List,
+    MutableSequence,
+    Optional,
+    Protocol,
+    Type,
+    Union,
+    cast,
+)
 
 try:
     import socket
@@ -48,6 +60,15 @@ __all__ = [
     "HAS_SQLALCHEMY",
 ]
 
+
+class _SupportsBytes(Protocol):
+    def __bytes__(self) -> bytes:
+        ...
+
+
+BytesLike = Union[bytes, bytearray, memoryview]
+ComparableID = Union["ID", _SupportsBytes, BytesLike]
+
 ENCODING = b"0123456789abcdefghijklmnopqrstuv"
 DECODING = bytearray([0xFF] * 256)
 for idx, char in enumerate(ENCODING):
@@ -61,13 +82,14 @@ _NIL_BYTES = b"\x00" * RAW_LEN
 class ErrInvalidID(ValueError):
     """Raised when attempting to decode an invalid XID string or byte sequence."""
 
-    def __init__(self, value: Optional[Union[str, bytes]] = None) -> None:
+    def __init__(self, value: Optional[Union[str, bytes, bytearray, memoryview]] = None) -> None:
         if value is None:
             message = "xid: invalid ID"
+        elif isinstance(value, str):
+            message = f"xid: invalid ID: {value[:20]}"
         else:
-            snippet = value[:20] if isinstance(value, str) else bytes(value)[:12]
-            formatted = snippet if isinstance(snippet, str) else snippet.hex()
-            message = f"xid: invalid ID: {formatted}"
+            snippet_bytes = bytes(value)[:12]
+            message = f"xid: invalid ID: {snippet_bytes.hex()}"
         super().__init__(message)
 
 
@@ -162,24 +184,25 @@ def _read_platform_machine_id() -> Optional[str]:
                     return data
         elif platform == "win32":
             try:
-                import winreg
+                import winreg  # type: ignore[import-not-found]
             except ImportError:
                 return None
+            winreg_module = cast(Any, winreg)
             try:
-                key = winreg.OpenKey(
-                    winreg.HKEY_LOCAL_MACHINE,
+                key = winreg_module.OpenKey(
+                    winreg_module.HKEY_LOCAL_MACHINE,
                     r"SOFTWARE\Microsoft\Cryptography",
-                    access=winreg.KEY_READ | winreg.KEY_WOW64_64KEY,
+                    access=winreg_module.KEY_READ | winreg_module.KEY_WOW64_64KEY,
                 )
             except OSError:
                 return None
             try:
-                value, _ = winreg.QueryValueEx(key, "MachineGuid")
+                value, _ = winreg_module.QueryValueEx(key, "MachineGuid")
                 value = value.strip()
                 if value:
                     return value
             finally:
-                winreg.CloseKey(key)
+                winreg_module.CloseKey(key)
     except OSError:
         return None
     return None
@@ -269,7 +292,7 @@ def _encode(raw: bytes, out: Optional[MutableSequence[int]] = None) -> bytes:
     if len(raw) != RAW_LEN:
         raise ValueError("raw id must be 12 bytes")
     if out is None:
-        buf = bytearray(ENCODED_LEN)
+        buf: MutableSequence[int] = bytearray(ENCODED_LEN)
     else:
         if len(out) < ENCODED_LEN:
             raise ValueError("destination buffer too small")
@@ -295,9 +318,7 @@ def _encode(raw: bytes, out: Optional[MutableSequence[int]] = None) -> bytes:
     buf[2] = ENCODING[(raw[1] >> 1) & 0x1F]
     buf[1] = ENCODING[((raw[1] >> 6) | (raw[0] << 2)) & 0x1F]
     buf[0] = ENCODING[(raw[0] >> 3) & 0x1F]
-    if out is None:
-        return bytes(buf)
-    return out
+    return bytes(buf)
 
 
 def _decode(text: Union[str, bytes]) -> bytes:
@@ -383,7 +404,7 @@ class ID:
         raw_bytes = bytes(raw)
         if len(raw_bytes) != RAW_LEN:
             raise ValueError("ID must be exactly 12 bytes")
-        self._bytes = raw_bytes
+        self._bytes: bytes = raw_bytes
         self._str_cache: Optional[str] = None
 
     @classmethod
@@ -557,11 +578,11 @@ class ID:
             return -1
         return 1
 
-    def encode(self, out: Optional[MutableSequence[int]] = None) -> bytes:
+    def encode(self, out: Optional[MutableSequence[int]] = None) -> builtins.bytes:
         """Encode to the canonical string, optionally writing into ``out``."""
         return _encode(self._bytes, out)
 
-    def bytes(self) -> bytes:
+    def bytes(self) -> builtins.bytes:
         """Return the raw 12-byte representation."""
         return self._bytes
 
@@ -575,7 +596,7 @@ class ID:
         )
         return datetime.fromtimestamp(seconds, tz=timezone.utc)
 
-    def machine(self) -> bytes:
+    def machine(self) -> builtins.bytes:
         """Return the three-byte machine identifier segment."""
         return self._bytes[4:7]
 
@@ -584,7 +605,7 @@ class ID:
 
         return (self._bytes[7] << 8) | self._bytes[8]
 
-    def pid_bytes(self) -> bytes:
+    def pid_bytes(self) -> builtins.bytes:
         """Process identifier as exactly two bytes."""
 
         return self._bytes[7:9]
@@ -594,7 +615,7 @@ class ID:
 
         return (self._bytes[9] << 16) | (self._bytes[10] << 8) | self._bytes[11]
 
-    def counter_bytes(self) -> bytes:
+    def counter_bytes(self) -> builtins.bytes:
         """Counter value as exactly three bytes."""
 
         return self._bytes[9:12]
@@ -658,7 +679,7 @@ def NilID() -> ID:
     return ID(_NIL_BYTES)
 
 
-def sort_ids(ids: MutableSequence[ID]) -> None:
+def sort_ids(ids: List[ID]) -> None:
     """Sort identifiers in place using their natural ordering."""
     ids.sort()
 
@@ -719,6 +740,10 @@ def id_object_hook(keys: Optional[Iterable[str]] = None) -> Callable[[dict], dic
 SqlValue = Optional[Union["ID", str, bytes, bytearray, memoryview]]
 
 
+_SAString: Any
+_SATypeDecorator: Any
+
+
 def to_sql_value(value: SqlValue) -> Optional[str]:
     """Convert an ID-like value into its database representation."""
 
@@ -753,16 +778,28 @@ try:  # Optional SQLAlchemy support
 
     HAS_SQLALCHEMY = True
 except ImportError:
-    _SAString = None
-    _SATypeDecorator = None
+    _SAString = cast(Any, None)
+    _SATypeDecorator = cast(Any, None)
     HAS_SQLALCHEMY = False
 
 
 if HAS_SQLALCHEMY:
+    _SQLAlchemyBase: Type[Any] = _SATypeDecorator  # type: ignore[assignment]
+else:
 
-    class SQLAlchemyXID(_SATypeDecorator):  # type: ignore[name-defined]
-        """SQLAlchemy type decorator that persists IDs as 20-character strings."""
+    class _SQLAlchemyUnavailable:
+        """Placeholder base raising when SQLAlchemy is unavailable."""
 
+        def __init__(self, *args, **kwargs) -> None:  # pragma: no cover - simple guard
+            raise ImportError("SQLAlchemy must be installed to use SQLAlchemyXID")
+
+    _SQLAlchemyBase = _SQLAlchemyUnavailable  # type: ignore[assignment]
+
+
+class SQLAlchemyXID(_SQLAlchemyBase):  # type: ignore[misc]
+    """SQLAlchemy type decorator/polymorphic placeholder for IDs."""
+
+    if HAS_SQLALCHEMY:
         impl = _SAString(ENCODED_LEN)  # type: ignore[operator]
         cache_ok = True
 
@@ -774,16 +811,12 @@ if HAS_SQLALCHEMY:
             """Rehydrate database values into :class:`ID` instances."""
             return from_sql_value(value)
 
-else:
-
-    class SQLAlchemyXID:
-        """Placeholder type raising when SQLAlchemy is unavailable."""
-
-        def __init__(self, *args, **kwargs):
+    else:  # pragma: no cover - simple guard
+        def __init__(self, *args, **kwargs) -> None:
             raise ImportError("SQLAlchemy must be installed to use SQLAlchemyXID")
 
 
-def register_sqlite(module: Optional[object] = None, type_name: str = "XID") -> None:
+def register_sqlite(module: Optional[Any] = None, type_name: str = "XID") -> None:
     """Register adapters/converters for sqlite3 (or compatible DB-API driver).
 
     Args:
@@ -798,7 +831,7 @@ def register_sqlite(module: Optional[object] = None, type_name: str = "XID") -> 
     except ImportError as exc:  # pragma: no cover - sqlite not available
         raise ImportError("sqlite3 is required to register adapters") from exc
 
-    dbapi = module or sqlite3
+    dbapi = cast(Any, module or sqlite3)
 
     def _adapter(value: SqlValue) -> Optional[str]:
         if isinstance(value, ID) and value.is_nil():
@@ -827,10 +860,3 @@ def id_field(*, default_factory=new, **kwargs):
     from dataclasses import field
 
     return field(default_factory=default_factory, **kwargs)
-class _SupportsBytes(Protocol):
-    def __bytes__(self) -> bytes:
-        ...
-
-
-BytesLike = Union[bytes, bytearray, memoryview]
-ComparableID = Union["ID", _SupportsBytes, BytesLike]

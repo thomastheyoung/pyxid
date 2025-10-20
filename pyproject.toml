@@ -9,7 +9,7 @@ description = "Python port of the rs/xid globally unique ID generator"
 readme = "README.md"
 requires-python = ">=3.8"
 license = {text = "MIT"}
-authors = [{name = "pyxid contributors", email = "maintainer@example.com"}]
+authors = [{name = "pyxid contributors", email = "thomastheyoung@gmail.com"}]
 keywords = ["xid", "identifier", "uuid", "unique id", "distributed", "sortable"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -30,10 +30,10 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-Homepage = "https://github.com/your-org/pyxid"
-Repository = "https://github.com/your-org/pyxid"
-Issues = "https://github.com/your-org/pyxid/issues"
-Documentation = "https://github.com/your-org/pyxid#readme"
+Homepage = "https://github.com/thomastheyoung/pyxid"
+Repository = "https://github.com/thomastheyoung/pyxid"
+Issues = "https://github.com/thomastheyoung/pyxid/issues"
+Documentation = "https://github.com/thomastheyoung/pyxid#readme"
 
 [project.optional-dependencies]
 dev = ["pytest", "pytest-cov", "hypothesis"]

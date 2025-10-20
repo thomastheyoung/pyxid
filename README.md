@@ -13,7 +13,7 @@ pip install pyxid
 Install from source:
 
 ```bash
-git clone https://github.com/pyxid/pyxid.git
+git clone https://github.com/thomastheyoung/pyxid.git
 cd pyxid
 pip install .
 ```
