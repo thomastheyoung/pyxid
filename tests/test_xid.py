@@ -280,6 +280,17 @@ class TestXID(unittest.TestCase):
         self.assertEqual(len(identifier.pid_bytes()), 2)
         self.assertEqual(len(identifier.counter_bytes()), 3)
 
+    def test_counter_wraps_at_24_bits(self) -> None:
+        module = importlib.reload(pyxid)
+        _refresh_exports(module)
+        with mock.patch("pyxid._COUNTER", 0xFFFFFF - 1), mock.patch("pyxid._COUNTER_LOCK"):
+            first = module._next_counter()
+            second = module._next_counter()
+            self.assertEqual(first, 0xFFFFFF)
+            self.assertEqual(second, 0x000000)
+        module = importlib.reload(pyxid)
+        _refresh_exports(module)
+
     def test_sql_value_helpers(self) -> None:
         identifier = new()
         string_value = str(identifier)
