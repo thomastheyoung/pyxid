@@ -1,7 +1,9 @@
+import copy
 import hashlib
 import importlib
 import json
 import os
+import pickle
 import random
 import string
 import sys
@@ -242,6 +244,22 @@ class TestXID(unittest.TestCase):
         with self.assertRaises(TypeError):
             base.compare(object())  # type: ignore[arg-type]
         self.assertIs(ID.__eq__(base, 123), NotImplemented)
+
+    def test_pickle_roundtrip(self) -> None:
+        identifier = new()
+        payload = pickle.dumps(identifier)
+        restored = pickle.loads(payload)
+        self.assertEqual(restored, identifier)
+        self.assertIsInstance(restored, ID)
+
+    def test_copy_helpers(self) -> None:
+        identifier = new()
+        shallow = copy.copy(identifier)
+        deep = copy.deepcopy(identifier)
+        self.assertEqual(shallow, identifier)
+        self.assertEqual(deep, identifier)
+        self.assertIsNot(shallow, identifier)
+        self.assertIsNot(deep, identifier)
 
     def test_id_from_bytes_invalid_length(self) -> None:
         with self.assertRaises(ErrInvalidID):
