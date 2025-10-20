@@ -160,6 +160,32 @@ class TestXID(unittest.TestCase):
         with self.assertRaises(ErrInvalidID):
             pyxid._decode(bad)
 
+    def test_id_constructor_and_comparisons(self) -> None:
+        base = new()
+        duplicate = ID(base)
+        self.assertEqual(base, duplicate)
+        self.assertEqual(len(base), pyxid.RAW_LEN)
+        self.assertTrue(bool(base))
+        self.assertFalse(bool(NilID()))
+        with self.assertRaises(TypeError):
+            ID(123)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            ID(b"\x00")
+        self.assertEqual(base.compare(base.bytes()), 0)
+        with self.assertRaises(ValueError):
+            base.compare(b"\x01\x02")
+        with self.assertRaises(TypeError):
+            base.compare(object())  # type: ignore[arg-type]
+        self.assertIs(ID.__eq__(base, 123), NotImplemented)
+
+    def test_json_helpers(self) -> None:
+        identifier = new()
+        self.assertEqual(identifier.__json__(), str(identifier))
+        restored = ID.from_json_value(str(identifier))
+        self.assertEqual(restored, identifier)
+        self.assertIsInstance(restored, ID)
+        self.assertEqual(ID.from_json_value(None), NilID())
+
     def test_from_bytes(self) -> None:
         raw = bytes([0x4D, 0x88, 0xE1, 0x5B, 0x60, 0xF4, 0x86, 0xE4, 0x28, 0x41, 0x2D, 0xC9])
         identifier = from_bytes(raw)
