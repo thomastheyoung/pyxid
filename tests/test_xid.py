@@ -128,6 +128,22 @@ class TestXID(unittest.TestCase):
         with self.assertRaises(TypeError):
             pyxid.json_default(object())
 
+    def test_time_seconds_helper(self) -> None:
+        aware = datetime(2020, 1, 1, 12, 0, tzinfo=timezone.utc)
+        naive = datetime(2020, 1, 1, 12, 0)
+        self.assertEqual(pyxid._time_seconds(aware), int(aware.timestamp()))
+        self.assertEqual(pyxid._time_seconds(naive), int(aware.replace(tzinfo=timezone.utc).timestamp()))
+        with self.assertRaises(TypeError):
+            pyxid._time_seconds("not-a-time")  # type: ignore[arg-type]
+
+    def test_new_with_time_uses_helper(self) -> None:
+        naive = datetime(2020, 6, 15, 8, 30)
+        identifier = new_with_time(naive)
+        expected = naive.replace(tzinfo=timezone.utc)
+        self.assertEqual(identifier.time(), expected)
+        cls_identifier = ID.new_with_time(naive)
+        self.assertEqual(cls_identifier.time(), expected)
+
     def test_from_bytes(self) -> None:
         raw = bytes([0x4D, 0x88, 0xE1, 0x5B, 0x60, 0xF4, 0x86, 0xE4, 0x28, 0x41, 0x2D, 0xC9])
         identifier = from_bytes(raw)
