@@ -785,6 +785,24 @@ class TestXID(unittest.TestCase):
         ):
             self.assertIsNone(pyxid._read_platform_machine_id())
 
+    def test_machine_id_lazy_initialisation(self) -> None:
+        module = importlib.reload(pyxid)
+        _refresh_exports(module)
+        try:
+            self.assertIsNone(module._MACHINE_ID)
+            with mock.patch.object(
+                module, "_read_machine_id", wraps=module._read_machine_id
+            ) as spy:
+                first = module.new()
+                self.assertTrue(spy.called)
+                self.assertIsNotNone(module._MACHINE_ID)
+                module.new()
+                self.assertEqual(spy.call_count, 1)
+                self.assertEqual(first.machine(), module.new().machine())
+        finally:
+            module = importlib.reload(pyxid)
+            _refresh_exports(module)
+
     def test_read_machine_id_paths(self) -> None:
         with mock.patch.dict(os.environ, {"XID_MACHINE_ID": "42"}):
             self.assertEqual(pyxid._read_machine_id(), bytes([0x00, 0x00, 0x2A]))

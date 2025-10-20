@@ -270,7 +270,20 @@ def _read_machine_id() -> bytes:
         ) from exc
 
 
-_MACHINE_ID = _read_machine_id()
+_MACHINE_ID: Optional[bytes] = None
+_MACHINE_ID_LOCK = threading.Lock()
+
+
+def _get_machine_id() -> bytes:
+    """Return the cached 3-byte machine identifier, initialising lazily."""
+    global _MACHINE_ID
+    if _MACHINE_ID is None:
+        with _MACHINE_ID_LOCK:
+            if _MACHINE_ID is None:
+                _MACHINE_ID = _read_machine_id()
+    return _MACHINE_ID
+
+
 # PID truncated to 16 bits to match XID specification
 _PID = os.getpid() & 0xFFFF
 
@@ -400,7 +413,7 @@ def _new_raw(timestamp: int) -> bytes:
     raw[1] = (timestamp >> 16) & 0xFF
     raw[2] = (timestamp >> 8) & 0xFF
     raw[3] = timestamp & 0xFF
-    raw[4:7] = _MACHINE_ID
+    raw[4:7] = _get_machine_id()
     raw[7] = (_PID >> 8) & 0xFF
     raw[8] = _PID & 0xFF
     raw[9] = (counter >> 16) & 0xFF
