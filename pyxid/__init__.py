@@ -1,0 +1,465 @@
+"""
+Python port of the rs/xid library.
+
+Provides globally unique, k-sortable 12-byte identifiers with a canonical
+base32 string representation. The implementation follows the reference Go
+library at https://github.com/rs/xid.
+"""
+
+from __future__ import annotations
+
+import binascii
+import hashlib
+import os
+import random
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import MutableSequence, Optional, Union
+
+__all__ = [
+    "ENCODED_LEN",
+    "RAW_LEN",
+    "ErrInvalidID",
+    "ID",
+    "NilID",
+    "from_bytes",
+    "from_string",
+    "new",
+    "new_with_time",
+    "sort_ids",
+    "sort",
+]
+
+ENCODING = b"0123456789abcdefghijklmnopqrstuv"
+DECODING = bytearray([0xFF] * 256)
+for idx, char in enumerate(ENCODING):
+    DECODING[char] = idx
+
+ENCODED_LEN = 20
+RAW_LEN = 12
+_NIL_BYTES = b"\x00" * RAW_LEN
+
+
+class ErrInvalidID(ValueError):
+    """Raised when attempting to decode an invalid XID string or byte sequence."""
+
+    def __init__(self) -> None:
+        super().__init__("xid: invalid ID")
+
+
+class _MachineIDError(RuntimeError):
+    pass
+
+
+def _read_machine_id_from_env() -> Optional[bytes]:
+    value = os.getenv("XID_MACHINE_ID")
+    if not value:
+        return None
+    try:
+        num = int(value)
+    except ValueError as exc:
+        raise _MachineIDError("XID_MACHINE_ID value is set to not a number") from exc
+    if num < 0 or num > 0xFFFFFF:
+        raise _MachineIDError("XID_MACHINE_ID out of range for 3 bytes")
+    return bytes(((num >> 16) & 0xFF, (num >> 8) & 0xFF, num & 0xFF))
+
+
+def _read_platform_machine_id() -> Optional[str]:
+    platform = sys.platform
+    try:
+        if platform.startswith("linux"):
+            for path in (
+                Path("/etc/machine-id"),
+                Path("/sys/class/dmi/id/product_uuid"),
+            ):
+                try:
+                    data = path.read_text(encoding="ascii").strip()
+                except (FileNotFoundError, PermissionError, OSError):
+                    continue
+                if data:
+                    return data
+        elif platform == "darwin":
+            ioreg = subprocess.run(
+                ["which", "ioreg"], check=False, capture_output=True, text=True
+            )
+            binary = ioreg.stdout.strip()
+            if not binary:
+                return None
+            result = subprocess.run(
+                [binary, "-rd1", "-c", "IOPlatformExpertDevice"],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            if result.returncode != 0:
+                return None
+            for line in result.stdout.splitlines():
+                if "IOPlatformUUID" in line:
+                    try:
+                        uuid = line.split('" = "')[1].rstrip('"').strip()
+                    except IndexError:
+                        continue
+                    if uuid:
+                        return uuid.lower()
+        elif platform.startswith("freebsd"):
+            result = subprocess.run(
+                ["sysctl", "-n", "kern.hostuuid"],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            if result.returncode == 0:
+                data = result.stdout.strip()
+                if data:
+                    return data
+        elif platform.startswith("openbsd"):
+            result = subprocess.run(
+                ["sysctl", "-n", "hw.uuid"],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            if result.returncode == 0:
+                data = result.stdout.strip()
+                if data:
+                    return data
+        elif platform == "win32":
+            try:
+                import winreg
+            except ImportError:
+                return None
+            try:
+                key = winreg.OpenKey(
+                    winreg.HKEY_LOCAL_MACHINE,
+                    r"SOFTWARE\Microsoft\Cryptography",
+                    access=winreg.KEY_READ | winreg.KEY_WOW64_64KEY,
+                )
+            except OSError:
+                return None
+            try:
+                value, _ = winreg.QueryValueEx(key, "MachineGuid")
+                value = value.strip()
+                if value:
+                    return value
+            finally:
+                winreg.CloseKey(key)
+    except OSError:
+        return None
+    return None
+
+
+def _read_machine_id() -> bytes:
+    env_override = _read_machine_id_from_env()
+    if env_override is not None:
+        return env_override
+
+    platform_id = _read_platform_machine_id()
+    if platform_id:
+        digest = hashlib.sha256(platform_id.encode("utf-8")).digest()
+        return digest[:3]
+
+    try:
+        return os.urandom(3)
+    except OSError as exc:  # pragma: no cover - catastrophic failure
+        raise _MachineIDError(
+            f"xid: cannot get hostname nor generate a random number: {exc}"
+        ) from exc
+
+
+_MACHINE_ID = _read_machine_id()
+_PID = os.getpid()
+
+try:
+    cpuset_path = Path("/proc/self/cpuset")
+    cpuset = cpuset_path.read_bytes()
+except (FileNotFoundError, PermissionError, OSError):
+    cpuset = b""
+if cpuset and cpuset.strip() not in {b"", b"/"}:
+    _PID ^= binascii.crc32(cpuset)
+
+_COUNTER_LOCK = threading.Lock()
+_COUNTER = random.randint(0, 0xFFFFFF)
+
+
+def _next_counter() -> int:
+    global _COUNTER
+    with _COUNTER_LOCK:
+        _COUNTER = (_COUNTER + 1) & 0xFFFFFFFF
+        return _COUNTER & 0xFFFFFF
+
+
+def _time_seconds(value: Union[int, float, datetime]) -> int:
+    if isinstance(value, (int, float)):
+        return int(value)
+    if not isinstance(value, datetime):
+        raise TypeError("expected int, float, or datetime")
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return int(value.timestamp())
+
+
+def _encode(raw: bytes, out: Optional[MutableSequence[int]] = None) -> bytes:
+    if len(raw) != RAW_LEN:
+        raise ValueError("raw id must be 12 bytes")
+    if out is None:
+        buf = bytearray(ENCODED_LEN)
+    else:
+        if len(out) < ENCODED_LEN:
+            raise ValueError("destination buffer too small")
+        buf = out
+
+    buf[19] = ENCODING[(raw[11] << 4) & 0x1F]
+    buf[18] = ENCODING[(raw[11] >> 1) & 0x1F]
+    buf[17] = ENCODING[((raw[11] >> 6) | (raw[10] << 2)) & 0x1F]
+    buf[16] = ENCODING[(raw[10] >> 3) & 0x1F]
+    buf[15] = ENCODING[raw[9] & 0x1F]
+    buf[14] = ENCODING[((raw[9] >> 5) | (raw[8] << 3)) & 0x1F]
+    buf[13] = ENCODING[(raw[8] >> 2) & 0x1F]
+    buf[12] = ENCODING[((raw[8] >> 7) | (raw[7] << 1)) & 0x1F]
+    buf[11] = ENCODING[((raw[7] >> 4) | (raw[6] << 4)) & 0x1F]
+    buf[10] = ENCODING[(raw[6] >> 1) & 0x1F]
+    buf[9] = ENCODING[((raw[6] >> 6) | (raw[5] << 2)) & 0x1F]
+    buf[8] = ENCODING[(raw[5] >> 3) & 0x1F]
+    buf[7] = ENCODING[raw[4] & 0x1F]
+    buf[6] = ENCODING[((raw[4] >> 5) | (raw[3] << 3)) & 0x1F]
+    buf[5] = ENCODING[(raw[3] >> 2) & 0x1F]
+    buf[4] = ENCODING[((raw[3] >> 7) | (raw[2] << 1)) & 0x1F]
+    buf[3] = ENCODING[((raw[2] >> 4) | (raw[1] << 4)) & 0x1F]
+    buf[2] = ENCODING[(raw[1] >> 1) & 0x1F]
+    buf[1] = ENCODING[((raw[1] >> 6) | (raw[0] << 2)) & 0x1F]
+    buf[0] = ENCODING[(raw[0] >> 3) & 0x1F]
+    if out is None:
+        return bytes(buf)
+    return out
+
+
+def _decode(text: Union[str, bytes]) -> bytes:
+    if isinstance(text, str):
+        try:
+            raw = text.encode("ascii")
+        except UnicodeEncodeError as exc:
+            raise ErrInvalidID() from exc
+    else:
+        raw = text
+    if len(raw) != ENCODED_LEN:
+        raise ErrInvalidID()
+
+    for byte in raw:
+        if DECODING[byte] == 0xFF:
+            raise ErrInvalidID()
+
+    dest = bytearray(RAW_LEN)
+    dest[11] = (
+        ((DECODING[raw[17]] << 6) | (DECODING[raw[18]] << 1) | (DECODING[raw[19]] >> 4))
+        & 0xFF
+    )
+    if ENCODING[(dest[11] << 4) & 0x1F] != raw[19]:
+        raise ErrInvalidID()
+    dest[10] = ((DECODING[raw[16]] << 3) | (DECODING[raw[17]] >> 2)) & 0xFF
+    dest[9] = ((DECODING[raw[14]] << 5) | DECODING[raw[15]]) & 0xFF
+    dest[8] = (
+        (DECODING[raw[12]] << 7)
+        | (DECODING[raw[13]] << 2)
+        | (DECODING[raw[14]] >> 3)
+    ) & 0xFF
+    dest[7] = ((DECODING[raw[11]] << 4) | (DECODING[raw[12]] >> 1)) & 0xFF
+    dest[6] = (
+        (DECODING[raw[9]] << 6)
+        | (DECODING[raw[10]] << 1)
+        | (DECODING[raw[11]] >> 4)
+    ) & 0xFF
+    dest[5] = ((DECODING[raw[8]] << 3) | (DECODING[raw[9]] >> 2)) & 0xFF
+    dest[4] = ((DECODING[raw[6]] << 5) | DECODING[raw[7]]) & 0xFF
+    dest[3] = (
+        (DECODING[raw[4]] << 7)
+        | (DECODING[raw[5]] << 2)
+        | (DECODING[raw[6]] >> 3)
+    ) & 0xFF
+    dest[2] = ((DECODING[raw[3]] << 4) | (DECODING[raw[4]] >> 1)) & 0xFF
+    dest[1] = (
+        (DECODING[raw[1]] << 6)
+        | (DECODING[raw[2]] << 1)
+        | (DECODING[raw[3]] >> 4)
+    ) & 0xFF
+    dest[0] = ((DECODING[raw[0]] << 3) | (DECODING[raw[1]] >> 2)) & 0xFF
+    return bytes(dest)
+
+
+def _new_raw(timestamp: int) -> bytes:
+    counter = _next_counter()
+    raw = bytearray(RAW_LEN)
+    raw[0] = (timestamp >> 24) & 0xFF
+    raw[1] = (timestamp >> 16) & 0xFF
+    raw[2] = (timestamp >> 8) & 0xFF
+    raw[3] = timestamp & 0xFF
+    raw[4:7] = _MACHINE_ID
+    raw[7] = (_PID >> 8) & 0xFF
+    raw[8] = _PID & 0xFF
+    raw[9] = (counter >> 16) & 0xFF
+    raw[10] = (counter >> 8) & 0xFF
+    raw[11] = counter & 0xFF
+    return bytes(raw)
+
+
+class ID:
+    """Represents a 12-byte XID with utilities for inspection and conversion."""
+
+    __slots__ = ("_bytes", "_str_cache")
+
+    def __init__(self, raw: bytes):
+        if isinstance(raw, ID):
+            raw = raw._bytes
+        if not isinstance(raw, (bytes, bytearray, memoryview)):
+            raise TypeError("raw must be a bytes-like object")
+        raw_bytes = bytes(raw)
+        if len(raw_bytes) != RAW_LEN:
+            raise ValueError("ID must be exactly 12 bytes")
+        self._bytes = raw_bytes
+        self._str_cache: Optional[str] = None
+
+    @classmethod
+    def new(cls) -> "ID":
+        timestamp = int(time.time())
+        return cls(_new_raw(timestamp))
+
+    @classmethod
+    def new_with_time(cls, value: Union[int, float, datetime]) -> "ID":
+        return cls(_new_raw(_time_seconds(value)))
+
+    @classmethod
+    def from_string(cls, value: Union[str, bytes]) -> "ID":
+        return cls(_decode(value))
+
+    @classmethod
+    def from_bytes(cls, value: Union[bytes, bytearray, memoryview]) -> "ID":
+        raw = bytes(value)
+        if len(raw) != RAW_LEN:
+            raise ErrInvalidID()
+        return cls(raw)
+
+    def __repr__(self) -> str:
+        return f"ID('{str(self)}')"
+
+    def __str__(self) -> str:
+        if self._str_cache is None:
+            self._str_cache = _encode(self._bytes).decode("ascii")
+        return self._str_cache
+
+    def __bytes__(self) -> bytes:
+        return self._bytes
+
+    def __len__(self) -> int:
+        return RAW_LEN
+
+    def __bool__(self) -> bool:
+        return not self.is_nil()
+
+    def __hash__(self) -> int:
+        return hash(self._bytes)
+
+    def _compare_bytes(self, other: Union["ID", bytes, bytearray, memoryview]) -> bytes:
+        if isinstance(other, ID):
+            return other._bytes
+        if isinstance(other, (bytes, bytearray, memoryview)):
+            other_bytes = bytes(other)
+            if len(other_bytes) != RAW_LEN:
+                raise ValueError("comparison argument must be 12 bytes")
+            return other_bytes
+        raise TypeError("comparison requires ID or 12-byte sequence")
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, (ID, bytes, bytearray, memoryview)):
+            return NotImplemented
+        try:
+            return self._bytes == self._compare_bytes(other)
+        except (TypeError, ValueError):
+            return NotImplemented
+
+    def __lt__(self, other: object) -> bool:
+        if not isinstance(other, (ID, bytes, bytearray, memoryview)):
+            return NotImplemented
+        return self.compare(other) < 0
+
+    def compare(self, other: Union["ID", bytes, bytearray, memoryview]) -> int:
+        other_bytes = self._compare_bytes(other)
+        if self._bytes == other_bytes:
+            return 0
+        if self._bytes < other_bytes:
+            return -1
+        return 1
+
+    def encode(self, out: Optional[MutableSequence[int]] = None) -> bytes:
+        return _encode(self._bytes, out)
+
+    def bytes(self) -> bytes:
+        return self._bytes
+
+    def time(self) -> datetime:
+        seconds = (
+            (self._bytes[0] << 24)
+            | (self._bytes[1] << 16)
+            | (self._bytes[2] << 8)
+            | self._bytes[3]
+        )
+        return datetime.fromtimestamp(seconds, tz=timezone.utc)
+
+    def machine(self) -> bytes:
+        return self._bytes[4:7]
+
+    def pid(self) -> int:
+        return (self._bytes[7] << 8) | self._bytes[8]
+
+    def counter(self) -> int:
+        return (self._bytes[9] << 16) | (self._bytes[10] << 8) | self._bytes[11]
+
+    def is_nil(self) -> bool:
+        return self._bytes == _NIL_BYTES
+
+    def is_zero(self) -> bool:
+        return self.is_nil()
+
+    def to_json_value(self) -> Optional[str]:
+        return None if self.is_nil() else str(self)
+
+    @classmethod
+    def from_json_value(cls, value: Optional[str]) -> "ID":
+        if value is None:
+            return NilID()
+        return cls.from_string(value)
+
+
+def new() -> ID:
+    timestamp = int(time.time())
+    return ID(_new_raw(timestamp))
+
+
+def new_with_time(value: Union[int, float, datetime]) -> ID:
+    seconds = _time_seconds(value)
+    return ID(_new_raw(seconds))
+
+
+def from_string(value: Union[str, bytes]) -> ID:
+    raw = _decode(value)
+    return ID(raw)
+
+
+def from_bytes(value: Union[bytes, bytearray, memoryview]) -> ID:
+    raw = bytes(value)
+    if len(raw) != RAW_LEN:
+        raise ErrInvalidID()
+    return ID(raw)
+
+
+def NilID() -> ID:
+    return ID(_NIL_BYTES)
+
+
+def sort_ids(ids: MutableSequence[ID]) -> None:
+    ids.sort()
+
+
+sort = sort_ids

@@ -1,0 +1,179 @@
+import os
+import random
+import string
+import unittest
+from datetime import datetime, timezone
+
+import pyxid
+from pyxid import (
+    ENCODED_LEN,
+    ErrInvalidID,
+    ID,
+    NilID,
+    RAW_LEN,
+    from_bytes,
+    from_string,
+    new,
+    new_with_time,
+    sort_ids,
+)
+
+
+class TestXID(unittest.TestCase):
+    def setUp(self) -> None:
+        random.seed(0)
+
+    def test_id_parts_extraction(self) -> None:
+        cases = [
+            (
+                ID(bytes([0x4D, 0x88, 0xE1, 0x5B, 0x60, 0xF4, 0x86, 0xE4, 0x28, 0x41, 0x2D, 0xC9])),
+                1300816219,
+                bytes([0x60, 0xF4, 0x86]),
+                0xE428,
+                4271561,
+            ),
+            (
+                NilID(),
+                0,
+                bytes([0x00, 0x00, 0x00]),
+                0x0000,
+                0,
+            ),
+            (
+                ID(bytes([0x00, 0x00, 0x00, 0x00, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0x00, 0x00, 0x01])),
+                0,
+                bytes([0xAA, 0xBB, 0xCC]),
+                0xDDEE,
+                1,
+            ),
+        ]
+        for idx, (identifier, timestamp, machine, pid, counter) in enumerate(cases):
+            with self.subTest(idx=idx):
+                self.assertEqual(
+                    identifier.time(), datetime.fromtimestamp(timestamp, tz=timezone.utc)
+                )
+                self.assertEqual(identifier.machine(), machine)
+                self.assertEqual(identifier.pid(), pid)
+                self.assertEqual(identifier.counter(), counter)
+
+    def test_padding(self) -> None:
+        prefix = bytearray(b"c6e52g2mrqcjl")
+        for _ in range(1000):
+            encoded = bytearray(ENCODED_LEN)
+            encoded[: len(prefix)] = prefix
+            encoded[19] = pyxid.ENCODING[0]
+            for position in range(13, 19):
+                encoded[position] = pyxid.ENCODING[random.randrange(32)]
+            value = encoded.decode("ascii")
+            identifier = from_string(value)
+            self.assertEqual(str(identifier), value)
+
+    def test_new_progression(self) -> None:
+        ids = [new() for _ in range(10)]
+        for idx in range(1, len(ids)):
+            previous = ids[idx - 1]
+            current = ids[idx]
+            self.assertNotEqual(previous, current)
+            diff_seconds = (current.time() - previous.time()).total_seconds()
+            self.assertGreaterEqual(diff_seconds, 0)
+            self.assertLessEqual(diff_seconds, 30)
+            self.assertEqual(previous.machine(), current.machine())
+            self.assertEqual(previous.pid(), current.pid())
+            self.assertEqual(current.counter() - previous.counter(), 1)
+
+    def test_id_string(self) -> None:
+        identifier = ID(
+            bytes([0x4D, 0x88, 0xE1, 0x5B, 0x60, 0xF4, 0x86, 0xE4, 0x28, 0x41, 0x2D, 0xC9])
+        )
+        self.assertEqual(str(identifier), "9m4e2mr0ui3e8a215n4g")
+
+    def test_id_encode(self) -> None:
+        identifier = ID(
+            bytes([0x4D, 0x88, 0xE1, 0x5B, 0x60, 0xF4, 0x86, 0xE4, 0x28, 0x41, 0x2D, 0xC9])
+        )
+        buffer = bytearray(ENCODED_LEN)
+        identifier.encode(buffer)
+        self.assertEqual(buffer.decode("ascii"), "9m4e2mr0ui3e8a215n4g")
+
+    def test_from_string(self) -> None:
+        identifier = from_string("9m4e2mr0ui3e8a215n4g")
+        expected = ID(
+            bytes([0x4D, 0x88, 0xE1, 0x5B, 0x60, 0xF4, 0x86, 0xE4, 0x28, 0x41, 0x2D, 0xC9])
+        )
+        self.assertEqual(identifier, expected)
+
+    def test_from_string_invalid(self) -> None:
+        with self.assertRaises(ErrInvalidID):
+            from_string("invalid")
+        with self.assertRaises(ErrInvalidID):
+            from_string("c6e52g2mrqcjl44hf179")
+
+    def test_nil(self) -> None:
+        self.assertTrue(NilID().is_nil())
+        self.assertFalse(new().is_nil())
+
+    def test_json_value(self) -> None:
+        identifier = from_string("9m4e2mr0ui3e8a215n4g")
+        self.assertEqual(identifier.to_json_value(), "9m4e2mr0ui3e8a215n4g")
+        self.assertIsNone(NilID().to_json_value())
+
+    def test_from_bytes(self) -> None:
+        raw = bytes([0x4D, 0x88, 0xE1, 0x5B, 0x60, 0xF4, 0x86, 0xE4, 0x28, 0x41, 0x2D, 0xC9])
+        identifier = from_bytes(raw)
+        self.assertEqual(bytes(identifier), raw)
+        with self.assertRaises(ErrInvalidID):
+            from_bytes(raw + b"\x00")
+
+    def test_sort(self) -> None:
+        ids = [new_with_time(1), new_with_time(2), new_with_time(0)]
+        random.shuffle(ids)
+        sort_ids(ids)
+        self.assertEqual([id_.time().timestamp() for id_ in ids], [0, 1, 2])
+
+    def test_class_constructors(self) -> None:
+        instance = ID.new()
+        self.assertIsInstance(instance, ID)
+        restored = ID.from_string(str(instance))
+        self.assertEqual(instance, restored)
+        raw = instance.bytes()
+        self.assertEqual(ID.from_bytes(raw), instance)
+
+    def test_from_string_random_mutations(self) -> None:
+        base = new()
+        base_string = str(base)
+        alphabet = pyxid.ENCODING.decode("ascii")
+        for index in range(len(base_string)):
+            for char in string.ascii_letters + string.digits:
+                if char == base_string[index]:
+                    continue
+                mutated = base_string[:index] + char + base_string[index + 1 :]
+                try:
+                    candidate = from_string(mutated)
+                except ErrInvalidID:
+                    continue
+                self.assertNotEqual(candidate, base)
+
+    def test_machine_id_from_env(self) -> None:
+        original = os.getenv("XID_MACHINE_ID")
+        try:
+            os.environ["XID_MACHINE_ID"] = "123"
+            result = pyxid._read_machine_id_from_env()
+            self.assertEqual(result, bytes([0, 0, 123]))
+            os.environ["XID_MACHINE_ID"] = "16777214"
+            result = pyxid._read_machine_id_from_env()
+            self.assertEqual(result, bytes([0xFF, 0xFF, 0xFE]))
+            os.environ["XID_MACHINE_ID"] = "-1"
+            with self.assertRaises(RuntimeError):
+                pyxid._read_machine_id_from_env()
+            os.environ["XID_MACHINE_ID"] = "xyz"
+            with self.assertRaises(RuntimeError):
+                pyxid._read_machine_id_from_env()
+        finally:
+            if original is None:
+                os.environ.pop("XID_MACHINE_ID", None)
+            else:
+                os.environ["XID_MACHINE_ID"] = original
+
+
+if __name__ == "__main__":
+    unittest.main()
