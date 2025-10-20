@@ -4,6 +4,7 @@ import os
 import random
 import string
 import unittest
+import sys
 from types import SimpleNamespace
 from datetime import datetime, timezone
 from unittest import mock
@@ -257,6 +258,22 @@ class TestXID(unittest.TestCase):
         ):
             self.assertEqual(pyxid._read_platform_machine_id(), "linux-id")
 
+    def test_read_platform_machine_id_linux_fallback(self) -> None:
+        calls: list[str] = []
+
+        def fake_read_text(self: pyxid.Path, encoding: str = "ascii") -> str:
+            calls.append(str(self))
+            if str(self) == "/sys/class/dmi/id/product_uuid":
+                return "fallback-id"
+            raise FileNotFoundError
+
+        with mock.patch("pyxid.sys.platform", "linux"), mock.patch(
+            "pyxid.Path.read_text", new=fake_read_text
+        ):
+            self.assertEqual(pyxid._read_platform_machine_id(), "fallback-id")
+        self.assertEqual(calls.count("/etc/machine-id"), 1)
+        self.assertEqual(calls.count("/sys/class/dmi/id/product_uuid"), 1)
+
     def test_read_platform_machine_id_darwin(self) -> None:
         with mock.patch("pyxid.sys.platform", "darwin"), mock.patch(
             "pyxid.shutil.which", return_value=None
@@ -269,6 +286,20 @@ class TestXID(unittest.TestCase):
             "pyxid.shutil.which", return_value="/usr/sbin/ioreg"
         ), mock.patch("pyxid.subprocess.run", return_value=process):
             self.assertEqual(pyxid._read_platform_machine_id(), "abc-123")
+
+    def test_read_platform_machine_id_darwin_failures(self) -> None:
+        bad_process = SimpleNamespace(returncode=1, stdout="")
+        with mock.patch("pyxid.sys.platform", "darwin"), mock.patch(
+            "pyxid.shutil.which", return_value="/usr/sbin/ioreg"
+        ), mock.patch("pyxid.subprocess.run", return_value=bad_process):
+            self.assertIsNone(pyxid._read_platform_machine_id())
+
+        malformed = '    "IOPlatformUUID" - "nope"\n'
+        process = SimpleNamespace(returncode=0, stdout=malformed)
+        with mock.patch("pyxid.sys.platform", "darwin"), mock.patch(
+            "pyxid.shutil.which", return_value="/usr/sbin/ioreg"
+        ), mock.patch("pyxid.subprocess.run", return_value=process):
+            self.assertIsNone(pyxid._read_platform_machine_id())
 
     def test_read_platform_machine_id_windows(self) -> None:
         fake_module = SimpleNamespace()
@@ -284,6 +315,38 @@ class TestXID(unittest.TestCase):
             self.assertEqual(pyxid._read_platform_machine_id(), "FAKE-GUID")
             fake_module.OpenKey.assert_called_once()
             fake_module.CloseKey.assert_called_once_with("key")
+
+    def test_read_platform_machine_id_windows_import_error(self) -> None:
+        with mock.patch("pyxid.sys.platform", "win32"):
+            sys.modules.pop("winreg", None)
+            self.assertIsNone(pyxid._read_platform_machine_id())
+
+    def test_read_platform_machine_id_windows_openkey_error(self) -> None:
+        fake_module = SimpleNamespace()
+        fake_module.HKEY_LOCAL_MACHINE = object()
+        fake_module.KEY_READ = 0x1
+        fake_module.KEY_WOW64_64KEY = 0x2
+        fake_module.OpenKey = mock.Mock(side_effect=OSError("boom"))
+        fake_module.CloseKey = mock.Mock()
+        with mock.patch("pyxid.sys.platform", "win32"), mock.patch.dict(
+            "sys.modules", {"winreg": fake_module}
+        ):
+            self.assertIsNone(pyxid._read_platform_machine_id())
+        fake_module.OpenKey.assert_called_once()
+
+    def test_read_platform_machine_id_windows_empty_guid(self) -> None:
+        fake_module = SimpleNamespace()
+        fake_module.HKEY_LOCAL_MACHINE = object()
+        fake_module.KEY_READ = 0x1
+        fake_module.KEY_WOW64_64KEY = 0x2
+        fake_module.OpenKey = mock.Mock(return_value="key")
+        fake_module.QueryValueEx = mock.Mock(return_value=("   ", None))
+        fake_module.CloseKey = mock.Mock()
+        with mock.patch("pyxid.sys.platform", "win32"), mock.patch.dict(
+            "sys.modules", {"winreg": fake_module}
+        ):
+            self.assertIsNone(pyxid._read_platform_machine_id())
+        fake_module.CloseKey.assert_called_once_with("key")
 
     def test_read_machine_id_paths(self) -> None:
         with mock.patch.dict(os.environ, {"XID_MACHINE_ID": "42"}):
