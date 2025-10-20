@@ -1,9 +1,12 @@
+import hashlib
 import json
 import os
 import random
 import string
 import unittest
+from types import SimpleNamespace
 from datetime import datetime, timezone
+from unittest import mock
 
 import pyxid
 from pyxid import (
@@ -242,6 +245,60 @@ class TestXID(unittest.TestCase):
                 os.environ.pop("XID_MACHINE_ID", None)
             else:
                 os.environ["XID_MACHINE_ID"] = original
+
+    def test_read_platform_machine_id_linux(self) -> None:
+        def fake_read_text(self: pyxid.Path, encoding: str = "ascii") -> str:
+            if str(self) == "/etc/machine-id":
+                return "linux-id"
+            raise FileNotFoundError
+
+        with mock.patch("pyxid.sys.platform", "linux"), mock.patch(
+            "pyxid.Path.read_text", new=fake_read_text
+        ):
+            self.assertEqual(pyxid._read_platform_machine_id(), "linux-id")
+
+    def test_read_platform_machine_id_darwin(self) -> None:
+        with mock.patch("pyxid.sys.platform", "darwin"), mock.patch(
+            "pyxid.shutil.which", return_value=None
+        ):
+            self.assertIsNone(pyxid._read_platform_machine_id())
+
+        darwin_output = '    "IOPlatformUUID" = "ABC-123"\n'
+        process = SimpleNamespace(returncode=0, stdout=darwin_output)
+        with mock.patch("pyxid.sys.platform", "darwin"), mock.patch(
+            "pyxid.shutil.which", return_value="/usr/sbin/ioreg"
+        ), mock.patch("pyxid.subprocess.run", return_value=process):
+            self.assertEqual(pyxid._read_platform_machine_id(), "abc-123")
+
+    def test_read_platform_machine_id_windows(self) -> None:
+        fake_module = SimpleNamespace()
+        fake_module.HKEY_LOCAL_MACHINE = object()
+        fake_module.KEY_READ = 0x1
+        fake_module.KEY_WOW64_64KEY = 0x2
+        fake_module.OpenKey = mock.Mock(return_value="key")
+        fake_module.QueryValueEx = mock.Mock(return_value=("FAKE-GUID", None))
+        fake_module.CloseKey = mock.Mock()
+        with mock.patch("pyxid.sys.platform", "win32"), mock.patch.dict(
+            "sys.modules", {"winreg": fake_module}
+        ):
+            self.assertEqual(pyxid._read_platform_machine_id(), "FAKE-GUID")
+            fake_module.OpenKey.assert_called_once()
+            fake_module.CloseKey.assert_called_once_with("key")
+
+    def test_read_machine_id_paths(self) -> None:
+        with mock.patch.dict(os.environ, {"XID_MACHINE_ID": "42"}):
+            self.assertEqual(pyxid._read_machine_id(), bytes([0x00, 0x00, 0x2A]))
+
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch(
+            "pyxid._read_platform_machine_id", return_value="abc"
+        ):
+            self.assertEqual(pyxid._read_machine_id(), hashlib.sha256(b"abc").digest()[:3])
+
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch(
+            "pyxid._read_platform_machine_id", return_value=None
+        ), mock.patch("pyxid.os.urandom", return_value=b"\x01\x02\x03"):
+            self.assertEqual(pyxid._read_machine_id(), b"\x01\x02\x03")
+
 
 
 if __name__ == "__main__":
