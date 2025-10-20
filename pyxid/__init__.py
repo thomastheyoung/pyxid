@@ -21,6 +21,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterable, MutableSequence, Optional, Union
 
+try:
+    import socket
+except ImportError:  # pragma: no cover
+    socket = None  # type: ignore[assignment]
+
 __all__ = [
     "ENCODED_LEN",
     "RAW_LEN",
@@ -165,6 +170,16 @@ def _read_machine_id() -> bytes:
     platform_id = _read_platform_machine_id()
     if platform_id:
         digest = hashlib.sha256(platform_id.encode("utf-8")).digest()
+        return digest[:3]
+
+    hostname: Optional[str] = None
+    if socket is not None:
+        try:
+            hostname = socket.gethostname()
+        except OSError:
+            hostname = None
+    if hostname:
+        digest = hashlib.sha256(hostname.encode("utf-8")).digest()
         return digest[:3]
 
     try:

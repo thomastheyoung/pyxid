@@ -634,7 +634,15 @@ class TestXID(unittest.TestCase):
 
         with mock.patch.dict(os.environ, {}, clear=True), mock.patch(
             "pyxid._read_platform_machine_id", return_value=None
-        ), mock.patch("pyxid.os.urandom", return_value=b"\x01\x02\x03"):
+        ), mock.patch("pyxid.socket.gethostname", return_value="pyxid-host"):
+            expected = hashlib.sha256(b"pyxid-host").digest()[:3]
+            self.assertEqual(pyxid._read_machine_id(), expected)
+
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch(
+            "pyxid._read_platform_machine_id", return_value=None
+        ), mock.patch("pyxid.socket.gethostname", side_effect=OSError("boom")), mock.patch(
+            "pyxid.os.urandom", return_value=b"\x01\x02\x03"
+        ):
             self.assertEqual(pyxid._read_machine_id(), b"\x01\x02\x03")
 
     def test_cpuset_pid_hashing(self) -> None:
