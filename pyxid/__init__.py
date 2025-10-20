@@ -61,8 +61,14 @@ _NIL_BYTES = b"\x00" * RAW_LEN
 class ErrInvalidID(ValueError):
     """Raised when attempting to decode an invalid XID string or byte sequence."""
 
-    def __init__(self) -> None:
-        super().__init__("xid: invalid ID")
+    def __init__(self, value: Optional[Union[str, bytes]] = None) -> None:
+        if value is None:
+            message = "xid: invalid ID"
+        else:
+            snippet = value[:20] if isinstance(value, str) else bytes(value)[:12]
+            formatted = snippet if isinstance(snippet, str) else snippet.hex()
+            message = f"xid: invalid ID: {formatted}"
+        super().__init__(message)
 
 
 class _MachineIDError(RuntimeError):
@@ -472,6 +478,16 @@ class ID:
     def __hash__(self) -> int:
         return hash(self._bytes)
 
+    def __reduce__(self):
+        """Support pickling via the raw bytes payload."""
+        return (self.__class__, (self._bytes,))
+
+    def __copy__(self) -> "ID":
+        return ID(self._bytes)
+
+    def __deepcopy__(self, memo) -> "ID":
+        return ID(self._bytes)
+
     def _compare_bytes(self, other: ComparableID) -> bytes:
         """Normalise comparison operands to raw bytes, validating length."""
         if isinstance(other, ID):
@@ -804,6 +820,13 @@ def register_sqlite(module: Optional[object] = None, type_name: str = "XID") -> 
 
     dbapi.register_adapter(ID, _adapter)
     dbapi.register_converter(type_name, _converter)
+
+
+def id_field(*, default_factory=new, **kwargs):
+    """Dataclass helper returning a field whose default factory generates IDs."""
+    from dataclasses import field
+
+    return field(default_factory=default_factory, **kwargs)
 class _SupportsBytes(Protocol):
     def __bytes__(self) -> bytes:
         ...
