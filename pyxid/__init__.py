@@ -191,26 +191,35 @@ def _read_machine_id() -> bytes:
     if env_override is not None:
         return env_override
 
+    fallback_errors: list[str] = []
+
     platform_id = _read_platform_machine_id()
     if platform_id:
         digest = hashlib.sha256(platform_id.encode("utf-8")).digest()
         return digest[:3]
+    fallback_errors.append("platform identifier unavailable")
 
     hostname: Optional[str] = None
     if socket is not None:
         try:
             hostname = socket.gethostname()
-        except OSError:
+        except OSError as exc:
+            fallback_errors.append(f"hostname lookup failed: {exc}")
             hostname = None
     if hostname:
         digest = hashlib.sha256(hostname.encode("utf-8")).digest()
         return digest[:3]
+    elif socket is not None:
+        fallback_errors.append("hostname lookup returned empty value")
+    else:  # pragma: no cover - unlikely platform missing socket
+        fallback_errors.append("socket module unavailable")
 
     try:
         return os.urandom(3)
     except OSError as exc:  # pragma: no cover - catastrophic failure
+        context = "; ".join(fallback_errors) if fallback_errors else "no fallback recorded"
         raise _MachineIDError(
-            f"xid: cannot get hostname nor generate a random number: {exc}"
+            f"xid: exhausted machine id fallbacks ({context}): {exc}"
         ) from exc
 
 
