@@ -1,4 +1,5 @@
 import copy
+import multiprocessing
 import hashlib
 import importlib
 import json
@@ -11,7 +12,7 @@ import sys
 import unittest
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from typing import Any, List
+from typing import Any, List, Tuple
 from unittest import mock
 
 import pyxid
@@ -69,14 +70,21 @@ except ImportError:  # pragma: no cover - optional dependency
             return fn
         return decorator
 
-    class _StubStrategies:
+class _StubStrategies:
         def binary(self, *args, **kwargs):  # type: ignore
             return object()
 
         def integers(self, *args, **kwargs):  # type: ignore
             return object()
 
-    st = _StubStrategies()  # type: ignore
+st = _StubStrategies()  # type: ignore
+
+
+def _generate_ids_multiprocess(count: int) -> Tuple[List[str], bytes]:
+    import pyxid
+
+    identifiers = [pyxid.new() for _ in range(count)]
+    return [str(identifier) for identifier in identifiers], identifiers[0].machine()
 
 class TestXID(unittest.TestCase):
     def setUp(self) -> None:
@@ -388,6 +396,21 @@ class TestXID(unittest.TestCase):
 
         self.assertEqual(len(ids), 8 * 250)
         self.assertEqual(len({str(identifier) for identifier in ids}), len(ids))
+
+    def test_multiprocess_uniqueness(self) -> None:
+        counts = [128] * 4
+        ctx = multiprocessing.get_context("spawn")
+        with ctx.Pool(len(counts)) as pool:
+            results = pool.map(_generate_ids_multiprocess, counts)
+
+        all_ids: List[str] = []
+        for batch, machine in results:
+            self.assertEqual(len(machine), 3)
+            all_ids.extend(batch)
+
+        total = sum(counts)
+        self.assertEqual(len(all_ids), total)
+        self.assertEqual(len(set(all_ids)), total)
 
     def test_far_future_timestamp(self) -> None:
         future = datetime(2100, 1, 1, tzinfo=timezone.utc)
